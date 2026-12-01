@@ -1,0 +1,6 @@
+{
+  "name": "DigitalSoko",
+  "description": "The premium marketplace for digital products in East Africa. Buy & sell with mobile money.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

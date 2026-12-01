@@ -1,0 +1,676 @@
+import {
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Lock,
+  Moon,
+  RotateCcw,
+  Save,
+  ShieldCheck,
+  Sliders,
+  Sun,
+  UserCog,
+} from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { useMarketplace } from '../../context/MarketplaceContext';
+import type { AdminDashboardTabId } from '../../types/marketplace';
+import {
+  calculatePlatformFee,
+  validateAdminProfileSettings,
+} from '../../utils/admin';
+
+export function AdminSettingsSection() {
+  const {
+    adminSettings,
+    updateAdminSettings,
+    changeAdminPassword,
+    resetAdminPreferences,
+    adminSignOut,
+    theme,
+    toggleTheme,
+  } = useMarketplace();
+
+  // Profile & Identity state
+  const [displayName, setDisplayName] = useState(adminSettings.displayName);
+  const [email, setEmail] = useState(adminSettings.email);
+  const [roleLabel, setRoleLabel] = useState(adminSettings.roleLabel);
+  const [supportBio, setSupportBio] = useState(adminSettings.supportBio);
+  const [profileErrors, setProfileErrors] = useState<{
+    displayName?: string;
+    email?: string;
+    roleLabel?: string;
+  }>({});
+  const [profileSaved, setProfileSaved] = useState(false);
+
+  // Security & Password state
+  const [currentPasscode, setCurrentPasscode] = useState('');
+  const [newPasscode, setNewPasscode] = useState('');
+  const [confirmPasscode, setConfirmPasscode] = useState('');
+  const [showCurrentPass, setShowCurrentPass] = useState(false);
+  const [showNewPass, setShowNewPass] = useState(false);
+  const [passwordErrors, setPasswordErrors] = useState<{
+    currentPasscode?: string;
+    newPasscode?: string;
+    confirmPasscode?: string;
+  }>({});
+  const [passwordSuccess, setPasswordSuccess] = useState(false);
+
+  // Marketplace & Dashboard governance state
+  const [platformFeeInput, setPlatformFeeInput] = useState(
+    String(adminSettings.platformFeePercent)
+  );
+  const [defaultAdminTab, setDefaultAdminTab] = useState<AdminDashboardTabId>(
+    adminSettings.defaultAdminTab
+  );
+  const [requireListingApproval, setRequireListingApproval] = useState(
+    adminSettings.requireListingApproval
+  );
+  const [allowCreatorRequests, setAllowCreatorRequests] = useState(
+    adminSettings.allowCreatorRequests
+  );
+  const [allowProductComments, setAllowProductComments] = useState(
+    adminSettings.allowProductComments
+  );
+  const [requireSignInOnVisit, setRequireSignInOnVisit] = useState(
+    adminSettings.requireSignInOnVisit
+  );
+  const [govErrors, setGovErrors] = useState<{ platformFeePercent?: string }>({});
+  const [govSaved, setGovSaved] = useState(false);
+
+  useEffect(() => {
+    setDisplayName(adminSettings.displayName);
+    setEmail(adminSettings.email);
+    setRoleLabel(adminSettings.roleLabel);
+    setSupportBio(adminSettings.supportBio);
+    setPlatformFeeInput(String(adminSettings.platformFeePercent));
+    setDefaultAdminTab(adminSettings.defaultAdminTab);
+    setRequireListingApproval(adminSettings.requireListingApproval);
+    setAllowCreatorRequests(adminSettings.allowCreatorRequests);
+    setAllowProductComments(adminSettings.allowProductComments);
+    setRequireSignInOnVisit(adminSettings.requireSignInOnVisit);
+  }, [adminSettings]);
+
+  const parsedFee = Number(platformFeeInput);
+  const sampleSplit = calculatePlatformFee(
+    10000,
+    Number.isFinite(parsedFee) ? Math.min(0.35, Math.max(0, parsedFee / 100)) : 0.1
+  );
+
+  const handleSaveProfile = (e: React.FormEvent) => {
+    e.preventDefault();
+    const check = validateAdminProfileSettings({
+      displayName,
+      email,
+      roleLabel,
+      platformFeePercent: adminSettings.platformFeePercent,
+    });
+    if (!check.valid) {
+      setProfileErrors(check.errors);
+      setProfileSaved(false);
+      return;
+    }
+    setProfileErrors({});
+    updateAdminSettings(
+      {
+        displayName: displayName.trim(),
+        email: email.trim().toLowerCase(),
+        roleLabel: roleLabel.trim(),
+        supportBio: supportBio.trim() || 'Super Admin · Direct Ibnstore Support',
+      },
+      'Admin name & profile settings saved'
+    );
+    setProfileSaved(true);
+  };
+
+  const handleUpdatePassword = (e: React.FormEvent) => {
+    e.preventDefault();
+    const result = changeAdminPassword({
+      currentPasscode,
+      newPasscode,
+      confirmPasscode,
+    });
+    if (!result.valid) {
+      setPasswordErrors(result.errors);
+      setPasswordSuccess(false);
+      return;
+    }
+    setPasswordErrors({});
+    setCurrentPasscode('');
+    setNewPasscode('');
+    setConfirmPasscode('');
+    setPasswordSuccess(true);
+  };
+
+  const handleSaveGovernance = (e: React.FormEvent) => {
+    e.preventDefault();
+    const feeVal = Number(platformFeeInput);
+    const check = validateAdminProfileSettings({
+      displayName: adminSettings.displayName,
+      email: adminSettings.email,
+      roleLabel: adminSettings.roleLabel,
+      platformFeePercent: feeVal,
+    });
+    if (!check.valid && check.errors.platformFeePercent) {
+      setGovErrors({ platformFeePercent: check.errors.platformFeePercent });
+      setGovSaved(false);
+      return;
+    }
+    setGovErrors({});
+    updateAdminSettings(
+      {
+        platformFeePercent: Math.round(feeVal),
+        defaultAdminTab,
+        requireListingApproval,
+        allowCreatorRequests,
+        allowProductComments,
+        requireSignInOnVisit,
+      },
+      'Marketplace & dashboard controls saved'
+    );
+    setGovSaved(true);
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
+        {/* Card 1: Admin Profile & Identity */}
+        <section className="bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6 space-y-5">
+          <div className="flex items-start justify-between gap-3 pb-4 border-b border-slate-200/80 dark:border-slate-800">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[#7A1424]/10 dark:bg-[#F8951E]/15 text-[#7A1424] dark:text-[#F8951E] flex items-center justify-center shrink-0">
+                <UserCog className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-base font-bold text-[#21252C] dark:text-white">
+                  Admin Profile &amp; Name
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Update your display name, sign-in email, and public admin support identity.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <form onSubmit={handleSaveProfile} className="space-y-4">
+            <div>
+              <label
+                htmlFor="admin-set-name"
+                className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                Admin Display Name
+              </label>
+              <input
+                id="admin-set-name"
+                type="text"
+                value={displayName}
+                onChange={(e) => {
+                  setDisplayName(e.target.value);
+                  setProfileSaved(false);
+                }}
+                placeholder="Ibn rashidy"
+                className="w-full h-10 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E]"
+              />
+              {profileErrors.displayName && (
+                <p role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">
+                  {profileErrors.displayName}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label
+                htmlFor="admin-set-email"
+                className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                Administrator Sign-In Email
+              </label>
+              <input
+                id="admin-set-email"
+                type="email"
+                value={email}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  setProfileSaved(false);
+                }}
+                placeholder="admin@ibnstore.store"
+                className="w-full h-10 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm font-mono text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E]"
+              />
+              {profileErrors.email && (
+                <p role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">
+                  {profileErrors.email}
+                </p>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label
+                  htmlFor="admin-set-role"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  Admin Role Title
+                </label>
+                <input
+                  id="admin-set-role"
+                  type="text"
+                  value={roleLabel}
+                  onChange={(e) => {
+                    setRoleLabel(e.target.value);
+                    setProfileSaved(false);
+                  }}
+                  placeholder="Super Admin"
+                  className="w-full h-10 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E]"
+                />
+                {profileErrors.roleLabel && (
+                  <p role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">
+                    {profileErrors.roleLabel}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="admin-set-bio"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  Direct Support Tagline
+                </label>
+                <input
+                  id="admin-set-bio"
+                  type="text"
+                  value={supportBio}
+                  onChange={(e) => {
+                    setSupportBio(e.target.value);
+                    setProfileSaved(false);
+                  }}
+                  placeholder="Super Admin · Direct Ibnstore Support"
+                  className="w-full h-10 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E]"
+                />
+              </div>
+            </div>
+
+            <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
+              {profileSaved ? (
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                  <CheckCircle2 className="w-4 h-4" />
+                  Profile changes saved
+                </span>
+              ) : (
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Updates Admin Portal header, direct chat, and admin posts.
+                </span>
+              )}
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-[10px] bg-[#7A1424] hover:bg-[#5E0E1B] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Save className="w-4 h-4" />
+                <span>Save Admin Profile</span>
+              </button>
+            </div>
+          </form>
+        </section>
+
+        {/* Card 2: Security & Password */}
+        <section className="bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6 space-y-5">
+          <div className="flex items-start justify-between gap-3 pb-4 border-b border-slate-200/80 dark:border-slate-800">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[#7A1424]/10 dark:bg-[#F8951E]/15 text-[#7A1424] dark:text-[#F8951E] flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-base font-bold text-[#21252C] dark:text-white">
+                  Security &amp; Admin Password
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {adminSettings.passwordUpdatedAt
+                    ? `Custom password active · Last updated ${new Date(
+                        adminSettings.passwordUpdatedAt
+                      ).toLocaleDateString()}`
+                    : 'Default access password active · Change it for stronger Admin protection.'}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <form onSubmit={handleUpdatePassword} className="space-y-4">
+            <div>
+              <label
+                htmlFor="admin-sec-current"
+                className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                Current Admin Password
+              </label>
+              <div className="relative">
+                <input
+                  id="admin-sec-current"
+                  type={showCurrentPass ? 'text' : 'password'}
+                  value={currentPasscode}
+                  onChange={(e) => {
+                    setCurrentPasscode(e.target.value);
+                    setPasswordSuccess(false);
+                  }}
+                  placeholder="Enter current password"
+                  className="w-full h-10 pl-3.5 pr-10 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowCurrentPass((v) => !v)}
+                  aria-label={showCurrentPass ? 'Hide current password' : 'Show current password'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  {showCurrentPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+              {passwordErrors.currentPasscode && (
+                <p role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">
+                  {passwordErrors.currentPasscode}
+                </p>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label
+                  htmlFor="admin-sec-new"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  New Password
+                </label>
+                <div className="relative">
+                  <input
+                    id="admin-sec-new"
+                    type={showNewPass ? 'text' : 'password'}
+                    value={newPasscode}
+                    onChange={(e) => {
+                      setNewPasscode(e.target.value);
+                      setPasswordSuccess(false);
+                    }}
+                    placeholder="At least 6 characters"
+                    className="w-full h-10 pl-3.5 pr-10 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPass((v) => !v)}
+                    aria-label={showNewPass ? 'Hide new password' : 'Show new password'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                  >
+                    {showNewPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                {passwordErrors.newPasscode && (
+                  <p role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">
+                    {passwordErrors.newPasscode}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="admin-sec-confirm"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  Confirm New Password
+                </label>
+                <input
+                  id="admin-sec-confirm"
+                  type={showNewPass ? 'text' : 'password'}
+                  value={confirmPasscode}
+                  onChange={(e) => {
+                    setConfirmPasscode(e.target.value);
+                    setPasswordSuccess(false);
+                  }}
+                  placeholder="Repeat new password"
+                  className="w-full h-10 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E]"
+                />
+                {passwordErrors.confirmPasscode && (
+                  <p role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">
+                    {passwordErrors.confirmPasscode}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {passwordSuccess && (
+              <p
+                role="status"
+                className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                Password updated. Future Admin sign-ins require the new password.
+              </p>
+            )}
+
+            <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={adminSignOut}
+                className="px-3.5 py-2 rounded-[10px] border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span>Lock &amp; Sign Out Now</span>
+              </button>
+
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-[10px] bg-[#7A1424] hover:bg-[#5E0E1B] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <KeyRound className="w-4 h-4" />
+                <span>Update Password</span>
+              </button>
+            </div>
+          </form>
+        </section>
+      </div>
+
+      {/* Card 3: Marketplace & Dashboard Controls */}
+      <section className="bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200/80 dark:border-slate-800">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-[#7A1424]/10 dark:bg-[#F8951E]/15 text-[#7A1424] dark:text-[#F8951E] flex items-center justify-center shrink-0">
+              <Sliders className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-[#21252C] dark:text-white">
+                Dashboard &amp; Marketplace Controls
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Configure platform commission rate, portal access behavior, and storefront moderation rules.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={toggleTheme}
+            className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-[#21252C] dark:text-white hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-2 self-start sm:self-auto cursor-pointer"
+          >
+            {theme === 'dark' ? (
+              <>
+                <Sun className="w-3.5 h-3.5 text-[#F8951E]" />
+                <span>Switch to Light Theme</span>
+              </>
+            ) : (
+              <>
+                <Moon className="w-3.5 h-3.5 text-[#7A1424]" />
+                <span>Switch to Dark Theme</span>
+              </>
+            )}
+          </button>
+        </div>
+
+        <form onSubmit={handleSaveGovernance} className="space-y-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            <div>
+              <label
+                htmlFor="admin-set-fee"
+                className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                Platform Commission Rate (%)
+              </label>
+              <input
+                id="admin-set-fee"
+                type="number"
+                min={0}
+                max={35}
+                value={platformFeeInput}
+                onChange={(e) => {
+                  setPlatformFeeInput(e.target.value);
+                  setGovSaved(false);
+                }}
+                className="w-full h-10 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm font-mono tabular-nums text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E]"
+              />
+              <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                Sample TZS 10,000 sale: Admin TZS {sampleSplit.feeTzs.toLocaleString('en-US')} · Seller TZS{' '}
+                {sampleSplit.netPayoutTzs.toLocaleString('en-US')}
+              </p>
+              {govErrors.platformFeePercent && (
+                <p role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">
+                  {govErrors.platformFeePercent}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label
+                htmlFor="admin-set-default-tab"
+                className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                Default Admin Landing Section
+              </label>
+              <select
+                id="admin-set-default-tab"
+                value={defaultAdminTab}
+                onChange={(e) => {
+                  setDefaultAdminTab(e.target.value as AdminDashboardTabId);
+                  setGovSaved(false);
+                }}
+                className="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E]"
+              >
+                <option value="overview">Overview</option>
+                <option value="listings">Products &amp; Services</option>
+                <option value="posts">Posts &amp; Comments</option>
+                <option value="carousel">Home Carousel</option>
+                <option value="pages">Pages &amp; Footer</option>
+                <option value="sellers">Sellers &amp; Requests</option>
+                <option value="orders">Orders &amp; Payouts</option>
+                <option value="messages">Direct Messages</option>
+                <option value="settings">Admin Settings</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+            <label className="flex items-start gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={requireSignInOnVisit}
+                onChange={(e) => {
+                  setRequireSignInOnVisit(e.target.checked);
+                  setGovSaved(false);
+                }}
+                className="mt-0.5 w-4 h-4 accent-[#7A1424] rounded cursor-pointer"
+              />
+              <div>
+                <p className="text-xs font-bold text-[#21252C] dark:text-white">
+                  Require password sign-in on every visit
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Locks the Admin Dashboard whenever the browser reloads so a password is required.
+                </p>
+              </div>
+            </label>
+
+            <label className="flex items-start gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={requireListingApproval}
+                onChange={(e) => {
+                  setRequireListingApproval(e.target.checked);
+                  setGovSaved(false);
+                }}
+                className="mt-0.5 w-4 h-4 accent-[#7A1424] rounded cursor-pointer"
+              />
+              <div>
+                <p className="text-xs font-bold text-[#21252C] dark:text-white">
+                  Require Admin approval for new seller listings
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  New products posted from Creator Studio wait in Pending Approvals before going live.
+                </p>
+              </div>
+            </label>
+
+            <label className="flex items-start gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={allowCreatorRequests}
+                onChange={(e) => {
+                  setAllowCreatorRequests(e.target.checked);
+                  setGovSaved(false);
+                }}
+                className="mt-0.5 w-4 h-4 accent-[#7A1424] rounded cursor-pointer"
+              />
+              <div>
+                <p className="text-xs font-bold text-[#21252C] dark:text-white">
+                  Accept creator &amp; publisher applications
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Allow registered customers to request publishing access from their Profile page.
+                </p>
+              </div>
+            </label>
+
+            <label className="flex items-start gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={allowProductComments}
+                onChange={(e) => {
+                  setAllowProductComments(e.target.checked);
+                  setGovSaved(false);
+                }}
+                className="mt-0.5 w-4 h-4 accent-[#7A1424] rounded cursor-pointer"
+              />
+              <div>
+                <p className="text-xs font-bold text-[#21252C] dark:text-white">
+                  Enable customer comments on product pages
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Show the public comments composer on Storefront product detail pages.
+                </p>
+              </div>
+            </label>
+          </div>
+
+          <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={resetAdminPreferences}
+                className="px-3.5 py-2 rounded-[10px] border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset Preferences</span>
+              </button>
+              {govSaved && (
+                <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                  <CheckCircle2 className="w-4 h-4" />
+                  Saved
+                </span>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              className="px-4 py-2 rounded-[10px] bg-[#7A1424] hover:bg-[#5E0E1B] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Save className="w-4 h-4" />
+              <span>Save Dashboard Settings</span>
+            </button>
+          </div>
+        </form>
+      </section>
+    </div>
+  );
+}
