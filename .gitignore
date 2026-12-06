@@ -1,15 +1,8 @@
 node_modules/
 build/
 dist/
-dist-user/
-dist-admin/
-android/
-capacitor.config.json
 coverage/
 .DS_Store
 *.log
-*.apk
-*.keystore
-*.jks
 .env*
 !.env.example

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import {
   INITIAL_CREATOR_REQUESTS,
   INITIAL_CREATORS,
@@ -44,8 +44,6 @@ import {
   normalizeAdminSettings,
   validateAdminPasswordChange,
 } from '../utils/admin';
-import { setupAndroidHardwareBackButton, syncAndroidStatusBar } from '../utils/android';
-import { isAdminRoutePath, normalizePortalPath, type PortalMode } from '../utils/portal';
 import { DEFAULT_SITE_CONTENT, normalizeSiteContent } from '../utils/siteContent';
 
 interface ToastItem {
@@ -313,23 +311,12 @@ interface MarketplaceContextValue {
 
 const MarketplaceContext = createContext<MarketplaceContextValue | null>(null);
 
-export function MarketplaceProvider({
-  children,
-  portalMode = 'combined',
-}: {
-  children: React.ReactNode;
-  portalMode?: PortalMode;
-}) {
+export function MarketplaceProvider({ children }: { children: React.ReactNode }) {
   const [stored, setStored] = useState<StoredState>(() => loadStoredState());
   const [currentPath, setCurrentPath] = useState<string>(() => {
-    if (typeof window === 'undefined') return normalizePortalPath('/', portalMode);
-    return normalizePortalPath(
-      `${window.location.pathname}${window.location.search}`,
-      portalMode
-    );
+    if (typeof window === 'undefined') return '/';
+    return `${window.location.pathname}${window.location.search}`;
   });
-  const currentPathRef = useRef(currentPath);
-  currentPathRef.current = currentPath;
   const [searchQuery, setSearchQuery] = useState<string>(() => {
     if (typeof window === 'undefined') return '';
     return new URLSearchParams(window.location.search).get('q') ?? '';
@@ -365,38 +352,23 @@ export function MarketplaceProvider({
       root.classList.remove('dark');
       root.classList.add('light');
     }
-    void syncAndroidStatusBar(stored.theme);
   }, [stored.theme]);
 
   useEffect(() => {
     const onPopState = () => {
-      setCurrentPath(
-        normalizePortalPath(`${window.location.pathname}${window.location.search}`, portalMode)
-      );
+      setCurrentPath(`${window.location.pathname}${window.location.search}`);
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [portalMode]);
-
-  useEffect(() => {
-    return setupAndroidHardwareBackButton(
-      () => portalMode,
-      () => currentPathRef.current
-    );
-  }, [portalMode]);
+  }, []);
 
   const navigate = (to: string) => {
-    if (portalMode === 'admin' && !isAdminRoutePath(to)) {
-      notify('Customer storefront pages open in the DigitalSoko User Portal app.', 'info');
-      return;
-    }
-    const targetPath = normalizePortalPath(to, portalMode);
-    if (targetPath === currentPath) {
+    if (to === currentPath) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
-    window.history.pushState({}, '', targetPath);
-    setCurrentPath(targetPath);
+    window.history.pushState({}, '', to);
+    setCurrentPath(to);
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   };
 
