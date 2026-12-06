@@ -1,4 +1,5 @@
 import type {
+  Creator,
   CreatorRequest,
   CreatorRequestStatus,
   DirectMessage,
@@ -159,4 +160,79 @@ export function groupDirectMessageThreads(
       t.userEmail.toLowerCase().includes(q) ||
       t.messages.some((m) => m.body.toLowerCase().includes(q))
   );
+}
+
+export function countUnreadAdminRepliesForUser(
+  messages: DirectMessage[],
+  userEmail?: string | null
+): number {
+  if (!userEmail) return 0;
+  const target = userEmail.trim().toLowerCase();
+  if (!target) return 0;
+  return messages.filter(
+    (m) =>
+      m.userEmail.toLowerCase() === target &&
+      m.sender === 'admin' &&
+      !m.readByUser
+  ).length;
+}
+
+export interface AdminDirectRecipient {
+  email: string;
+  name: string;
+  roleLabel: string;
+}
+
+export function buildAdminDirectContactRecipients(
+  creators: Creator[],
+  requests: CreatorRequest[],
+  threads: DirectMessageThread[],
+  currentUser?: UserSession | null
+): AdminDirectRecipient[] {
+  const map = new Map<string, AdminDirectRecipient>();
+
+  if (currentUser?.email) {
+    map.set(currentUser.email.toLowerCase(), {
+      email: currentUser.email,
+      name: currentUser.name,
+      roleLabel: 'Signed-in User',
+    });
+  }
+
+  for (const req of requests) {
+    if (!req.userEmail) continue;
+    const key = req.userEmail.toLowerCase();
+    if (!map.has(key)) {
+      map.set(key, {
+        email: req.userEmail,
+        name: req.userName,
+        roleLabel: `Seller Request (${req.status})`,
+      });
+    }
+  }
+
+  for (const creator of creators) {
+    if (!creator.email || creator.handle === 'ibnrashidy') continue;
+    const key = creator.email.toLowerCase();
+    if (!map.has(key)) {
+      map.set(key, {
+        email: creator.email,
+        name: creator.name,
+        roleLabel: `Seller @${creator.handle}`,
+      });
+    }
+  }
+
+  for (const thread of threads) {
+    const key = thread.userEmail.toLowerCase();
+    if (!map.has(key)) {
+      map.set(key, {
+        email: thread.userEmail,
+        name: thread.userName,
+        roleLabel: 'Customer Thread',
+      });
+    }
+  }
+
+  return Array.from(map.values());
 }

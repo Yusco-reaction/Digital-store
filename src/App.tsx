@@ -6,7 +6,6 @@
 import { useEffect } from 'react';
 import { AccountSettingsModal } from './components/AccountSettingsModal';
 import { AdminDirectChatModal } from './components/AdminDirectChatModal';
-import { Footer } from './components/Footer';
 import { Navbar } from './components/Navbar';
 import { ToastContainer } from './components/ToastContainer';
 import { MarketplaceProvider, useMarketplace } from './context/MarketplaceContext';
@@ -24,6 +23,7 @@ import {
   UpdatesPage,
 } from './pages/InfoPages';
 import { LibraryPage } from './pages/LibraryPage';
+import { MorePage } from './pages/MorePage';
 import { ProductDetailPage } from './pages/ProductDetailPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { SellerStudioPage } from './pages/SellerStudioPage';
@@ -45,8 +45,12 @@ function AppRoutes() {
       document.title = 'Buy & Sell Digital Products in East Africa | Ibnstore';
     } else if (pathname === '/browse') {
       document.title = 'Browse Digital Products & Services | Ibnstore';
+    } else if (pathname === '/more') {
+      document.title = 'More, Support & Store Directory | Ibnstore';
     } else if (pathname === '/updates') {
       document.title = 'Creator Updates & Guides | Ibnstore';
+    } else if (pathname === '/contact') {
+      document.title = 'Contact Admin & Support | Ibnstore';
     } else if (pathname === '/faq') {
       document.title = 'FAQ — Help & Support | Ibnstore';
     } else if (pathname === '/about') {
@@ -75,6 +79,8 @@ function AppRoutes() {
     content = <HomePage />;
   } else if (pathname === '/browse') {
     content = <BrowsePage />;
+  } else if (pathname === '/more') {
+    content = <MorePage />;
   } else if (pathname === '/updates') {
     content = <UpdatesPage />;
   } else if (pathname.startsWith('/product/')) {
@@ -105,13 +111,10 @@ function AppRoutes() {
     content = <HomePage />;
   }
 
-  const isHomePage = pathname === '/store';
-
   return (
     <div className="min-h-screen flex flex-col bg-[#F6F7F8] dark:bg-[#0B0F17] text-[#21252C] dark:text-[#F1F5F9]">
       <Navbar />
-      <div className={`flex-1 ${!isHomePage ? 'pb-20 md:pb-8' : ''}`}>{content}</div>
-      {isHomePage && <Footer />}
+      <div className="flex-1 pb-20 md:pb-8">{content}</div>
       <AccountSettingsModal />
       <AdminDirectChatModal />
       <ToastContainer />

@@ -9,6 +9,7 @@ import {
   LogOut,
   Menu,
   Moon,
+  MoreHorizontal,
   Search,
   Settings,
   Sun,
@@ -19,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMarketplace } from '../context/MarketplaceContext';
+import { countUnreadAdminRepliesForUser } from '../utils/account';
 import {
   filterProductsByTitleOrCategory,
   formatPriceTzs,
@@ -42,6 +44,7 @@ export function Navbar() {
     unlockedIds,
     setAccountModalOpen,
     userCreatorStatus,
+    directMessages,
   } = useMarketplace();
   const pathname = currentPath.split('?')[0];
 
@@ -53,6 +56,10 @@ export function Navbar() {
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   const trimmedQuery = searchQuery.trim();
+  const unreadAdminCount = useMemo(
+    () => countUnreadAdminRepliesForUser(directMessages, user?.email),
+    [directMessages, user?.email]
+  );
 
   const matchedCategories = useMemo(
     () => matchingMarketplaceCategories(searchQuery),
@@ -264,6 +271,26 @@ export function Navbar() {
                   </a>
                 </>
               )}
+              <a
+                href="/more"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigate('/more');
+                }}
+                className={`text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
+                  pathname === '/more' ||
+                  pathname === '/about' ||
+                  pathname === '/contact' ||
+                  pathname === '/faq' ||
+                  pathname === '/terms' ||
+                  pathname === '/privacy' ||
+                  pathname === '/updates'
+                    ? 'text-[#7A1424] dark:text-[#F8951E]'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-[#21252C] dark:hover:text-white'
+                }`}
+              >
+                <span>More{unreadAdminCount > 0 ? ` (${unreadAdminCount})` : ''}</span>
+              </a>
             </nav>
           </div>
 
@@ -445,6 +472,26 @@ export function Navbar() {
                         <span>My Library</span>
                       </button>
 
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          navigate('/more');
+                        }}
+                        className="w-full px-4 py-3 flex items-center justify-between gap-2 text-sm font-medium text-[#21252C] dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800/70 transition-colors text-left cursor-pointer"
+                      >
+                        <span className="inline-flex items-center gap-3">
+                          <HelpCircle className="w-4 h-4 text-slate-500 dark:text-slate-400" />
+                          <span>More &amp; Support</span>
+                        </span>
+                        {unreadAdminCount > 0 && (
+                          <span className="text-[11px] font-bold text-[#7A1424] dark:text-[#F8951E] tabular-nums">
+                            {unreadAdminCount} new
+                          </span>
+                        )}
+                      </button>
+
                       <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
 
                       <button
@@ -505,12 +552,12 @@ export function Navbar() {
                         role="menuitem"
                         onClick={() => {
                           setMenuOpen(false);
-                          navigate('/faq');
+                          navigate('/more');
                         }}
                         className="w-full px-4 py-3 flex items-center gap-3 text-sm font-medium text-[#21252C] dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800/70 transition-colors text-left cursor-pointer"
                       >
                         <HelpCircle className="w-4 h-4 text-slate-500" />
-                        <span>Help &amp; FAQ</span>
+                        <span>More &amp; Support</span>
                       </button>
                     </>
                   )}
@@ -561,56 +608,82 @@ export function Navbar() {
 
       <nav
         aria-label="Primary"
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 h-16 bg-white/95 dark:bg-[#0F141F]/95 backdrop-blur border-t border-slate-200 dark:border-slate-800 px-2 py-1.5"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 h-16 bg-white/95 dark:bg-[#0F141F]/95 backdrop-blur border-t border-slate-200 dark:border-slate-800 px-1.5 py-1.5"
       >
-        <div className="grid grid-cols-4 h-full gap-1">
+        <div className="grid grid-cols-5 h-full gap-1">
           <button
             type="button"
             onClick={() => navigate('/store')}
-            className={`flex flex-col items-center justify-center rounded-xl text-[11px] font-medium transition-colors cursor-pointer ${
+            className={`min-h-[44px] flex flex-col items-center justify-center rounded-xl px-1 text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
               pathname === '/store'
                 ? 'bg-[#7A1424] text-white'
                 : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
-            <Home className="w-4 h-4 mb-0.5" />
+            <Home className="w-4 h-4 mb-0.5 shrink-0" />
             <span>Home</span>
           </button>
           <button
             type="button"
             onClick={() => navigate('/browse')}
-            className={`flex flex-col items-center justify-center rounded-xl text-[11px] font-medium transition-colors cursor-pointer ${
+            className={`min-h-[44px] flex flex-col items-center justify-center rounded-xl px-1 text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
               pathname === '/browse'
                 ? 'bg-[#7A1424] text-white'
                 : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
-            <Compass className="w-4 h-4 mb-0.5" />
+            <Compass className="w-4 h-4 mb-0.5 shrink-0" />
             <span>Browse</span>
           </button>
           <button
             type="button"
             onClick={() => navigate('/library')}
-            className={`flex flex-col items-center justify-center rounded-xl text-[11px] font-medium transition-colors cursor-pointer ${
+            className={`min-h-[44px] flex flex-col items-center justify-center rounded-xl px-1 text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
               pathname === '/library'
                 ? 'bg-[#7A1424] text-white'
                 : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
-            <BookOpen className="w-4 h-4 mb-0.5" />
+            <BookOpen className="w-4 h-4 mb-0.5 shrink-0" />
             <span>Library</span>
           </button>
           <button
             type="button"
             onClick={() => navigate(user ? '/profile' : '/auth?mode=signin&next=%2Fprofile')}
-            className={`flex flex-col items-center justify-center rounded-xl text-[11px] font-medium transition-colors cursor-pointer ${
+            className={`min-h-[44px] flex flex-col items-center justify-center rounded-xl px-1 text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
               pathname === '/auth' || pathname === '/profile' || pathname === '/sell'
                 ? 'bg-[#7A1424] text-white'
                 : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
-            <User className="w-4 h-4 mb-0.5" />
+            <User className="w-4 h-4 mb-0.5 shrink-0" />
             <span>Profile</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('/more')}
+            className={`relative min-h-[44px] flex flex-col items-center justify-center rounded-xl px-1 text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+              pathname === '/more' ||
+              pathname === '/about' ||
+              pathname === '/contact' ||
+              pathname === '/faq' ||
+              pathname === '/terms' ||
+              pathname === '/privacy' ||
+              pathname === '/updates'
+                ? 'bg-[#7A1424] text-white'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <MoreHorizontal className="w-4 h-4 mb-0.5 shrink-0" />
+            <span>More</span>
+            {unreadAdminCount > 0 && (
+              <span
+                aria-label={`${unreadAdminCount} unread admin replies`}
+                className="absolute top-1 right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#F8951E] text-[#151B26] text-[10px] font-bold flex items-center justify-center tabular-nums"
+              >
+                {unreadAdminCount}
+              </span>
+            )}
           </button>
         </div>
       </nav>

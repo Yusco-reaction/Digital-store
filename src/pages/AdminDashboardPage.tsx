@@ -13,10 +13,13 @@ import {
   LayoutDashboard,
   Lock,
   LogOut,
+  Mail,
+  MessageCircle,
   MessageSquare,
   Moon,
   Package,
   Pencil,
+  Phone,
   Pin,
   Plus,
   RotateCcw,
@@ -28,12 +31,16 @@ import {
   Sun,
   Trash2,
   Users,
+  X,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { BrandLogo } from '../components/BrandLogo';
 import { AdminCarouselModal } from '../components/admin/AdminCarouselModal';
 import { AdminCommentModal } from '../components/admin/AdminCommentModal';
-import { AdminPagesSection } from '../components/admin/AdminPagesSection';
+import {
+  AdminPagesSection,
+  type PageEditorTab,
+} from '../components/admin/AdminPagesSection';
 import { AdminPostModal } from '../components/admin/AdminPostModal';
 import { AdminProductModal } from '../components/admin/AdminProductModal';
 import { AdminSellerModal } from '../components/admin/AdminSellerModal';
@@ -54,7 +61,10 @@ import type {
   ProductCategory,
   ProductComment,
 } from '../types/marketplace';
-import { groupDirectMessageThreads } from '../utils/account';
+import {
+  buildAdminDirectContactRecipients,
+  groupDirectMessageThreads,
+} from '../utils/account';
 import {
   ADMIN_DEMO_EMAIL,
   ADMIN_DEMO_PASSCODE,
@@ -340,6 +350,7 @@ export function AdminDashboardPage() {
     siteContent,
     resetSiteContent,
     adminSettings,
+    user,
     savedIds,
     theme,
     toggleTheme,
@@ -357,6 +368,15 @@ export function AdminDashboardPage() {
 
   const [activeTab, setActiveTab] = useState<AdminTab>(adminSettings.defaultAdminTab);
   const [postsSubTab, setPostsSubTab] = useState<PostsSubTab>('marketplace');
+  const [requestedPagesSubTab, setRequestedPagesSubTab] = useState<{
+    tab: PageEditorTab;
+    nonce: number;
+  } | null>(null);
+
+  const openPagesSubTab = (tab: PageEditorTab) => {
+    setActiveTab('pages');
+    setRequestedPagesSubTab({ tab, nonce: Date.now() });
+  };
 
   // Listings filters
   const [listingQuery, setListingQuery] = useState('');
@@ -381,6 +401,11 @@ export function AdminDashboardPage() {
     name: string;
   } | null>(null);
   const [adminReplyDraft, setAdminReplyDraft] = useState('');
+  const [newMsgOpen, setNewMsgOpen] = useState(false);
+  const [newMsgRecipientKey, setNewMsgRecipientKey] = useState('custom');
+  const [newMsgName, setNewMsgName] = useState('');
+  const [newMsgEmail, setNewMsgEmail] = useState('');
+  const [newMsgError, setNewMsgError] = useState('');
 
   // Modals
   const [productModalState, setProductModalState] = useState<
@@ -495,6 +520,17 @@ export function AdminDashboardPage() {
     return messageThreads[0];
   }, [messageThreads, selectedThreadEmail]);
 
+  const directRecipients = useMemo(
+    () =>
+      buildAdminDirectContactRecipients(
+        creators,
+        creatorRequests,
+        messageThreads,
+        user
+      ),
+    [creators, creatorRequests, messageThreads, user]
+  );
+
   const providerBreakdown = useMemo(() => computeProviderBreakdown(orders), [orders]);
 
   const popularCount = useMemo(
@@ -533,7 +569,7 @@ export function AdminDashboardPage() {
     },
     {
       id: 'pages',
-      label: 'Pages & Footer',
+      label: 'More & Pages',
       icon: BookOpen,
       count: siteContent.footerLinks.filter((l) => l.visible).length,
     },
@@ -729,7 +765,7 @@ export function AdminDashboardPage() {
                         : activeTab === 'carousel'
                           ? 'Home Image Carousel'
                           : activeTab === 'pages'
-                            ? 'Site Pages & Footer'
+                            ? 'More Page, Contact & Footer'
                             : activeTab === 'sellers'
                               ? 'Sellers & Requests'
                               : activeTab === 'messages'
@@ -748,7 +784,7 @@ export function AdminDashboardPage() {
                         : activeTab === 'carousel'
                           ? 'Home Image Carousel Manager'
                           : activeTab === 'pages'
-                            ? 'Site Pages & Footer Manager'
+                            ? 'More Page, Contact & Directory Manager'
                             : activeTab === 'sellers'
                               ? 'Seller Requests & Business Management'
                               : activeTab === 'messages'
@@ -823,6 +859,14 @@ export function AdminDashboardPage() {
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
                       <span>Reset Defaults</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/more')}
+                      className="px-3.5 py-2 rounded-[10px] border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#151B26] text-xs font-semibold text-[#21252C] dark:text-white hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                    >
+                      <span>Preview More</span>
+                      <ArrowUpRight className="w-3.5 h-3.5" />
                     </button>
                     <button
                       type="button"
@@ -961,10 +1005,10 @@ export function AdminDashboardPage() {
                   <div className="bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex items-center justify-between gap-3">
                     <div className="min-w-0">
                       <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                        Site Pages &amp; Footer
+                        More Page, Contact &amp; Links
                       </p>
                       <p className="mt-0.5 text-sm font-bold text-[#21252C] dark:text-white tabular-nums">
-                        {siteContent.footerLinks.filter((l) => l.visible).length} Links · {siteContent.faqs.length} FAQs
+                        {siteContent.footerLinks.filter((l) => l.visible).length} Links · {siteContent.socialLinks.filter((s) => s.visible).length} Socials
                       </p>
                     </div>
                     <button
@@ -2041,178 +2085,345 @@ export function AdminDashboardPage() {
 
             {/* DIRECT MESSAGES TAB */}
             {activeTab === 'messages' && (
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-                {/* Thread List */}
-                <div className="lg:col-span-5 bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-                  <div className="p-3.5 border-b border-slate-200 dark:border-slate-800">
-                    <div className="relative">
-                      <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <input
-                        type="text"
-                        value={messageQuery}
-                        onChange={(e) => setMessageQuery(e.target.value)}
-                        placeholder="Search customer messages..."
-                        aria-label="Search customer messages"
-                        className="w-full h-9 pl-9 pr-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424]"
-                      />
+              <div className="space-y-4">
+                {/* Active Support Channels synced with User Portal (/more & /contact) */}
+                <div className="bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                  <div className="space-y-1.5 min-w-0">
+                    <p className="text-xs font-bold uppercase tracking-wider text-[#7A1424] dark:text-[#F8951E]">
+                      Active User Portal Support Channels (/more &amp; /contact)
+                    </p>
+                    <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-slate-600 dark:text-slate-300">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span className="font-mono">{siteContent.contactEmail}</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span className="font-mono">{siteContent.supportPhone}</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <MessageCircle className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        <span className="font-mono">WhatsApp: {siteContent.whatsappNumber}</span>
+                      </span>
+                      <span className="text-slate-500 dark:text-slate-400">
+                        Hours: {siteContent.supportHours}
+                      </span>
                     </div>
                   </div>
-
-                  {messageThreads.length === 0 ? (
-                    <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
-                      No direct customer messages yet.
-                    </div>
-                  ) : (
-                    <div className="divide-y divide-slate-200/70 dark:divide-slate-800/70 max-h-[480px] overflow-y-auto">
-                      {messageThreads.map((thread) => {
-                        const selected =
-                          activeThread?.userEmail.toLowerCase() ===
-                          thread.userEmail.toLowerCase();
-                        return (
-                          <button
-                            key={thread.userEmail}
-                            type="button"
-                            onClick={() => {
-                              setSelectedThreadEmail(thread.userEmail);
-                              markThreadRead(thread.userEmail, 'admin');
-                            }}
-                            className={`w-full p-4 text-left transition-colors cursor-pointer ${
-                              selected
-                                ? 'bg-[#7A1424]/8 dark:bg-[#F8951E]/10'
-                                : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-sm font-bold text-[#21252C] dark:text-white truncate">
-                                {thread.userName}
-                              </span>
-                              {thread.unreadForAdmin > 0 && (
-                                <span className="px-2 py-0.5 rounded-full bg-[#7A1424] text-white text-[10px] font-bold tabular-nums">
-                                  {thread.unreadForAdmin} new
-                                </span>
-                              )}
-                            </div>
-                            <p className="text-[11px] text-slate-400 truncate">
-                              {thread.userEmail}
-                            </p>
-                            <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 truncate">
-                              {thread.lastMessage.sender === 'admin' ? 'You: ' : ''}
-                              {thread.lastMessage.body}
-                            </p>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => openPagesSubTab('contact')}
+                      className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-[#21252C] dark:text-white hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap cursor-pointer"
+                    >
+                      Edit Contact &amp; Socials
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/more')}
+                      className="px-3 py-1.5 rounded-lg bg-[#7A1424]/10 dark:bg-[#F8951E]/15 text-[#7A1424] dark:text-[#F8951E] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                    >
+                      <span>Preview /more</span>
+                      <ArrowUpRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
 
-                {/* Conversation Thread & Admin Reply */}
-                <div className="lg:col-span-7 bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col min-h-[440px]">
-                  {(() => {
-                    const matchedApplicant =
-                      composedApplicant &&
-                      (!activeThread ||
-                        activeThread.userEmail.toLowerCase() !==
-                          composedApplicant.email.toLowerCase())
-                        ? composedApplicant
-                        : null;
-                    const targetEmail =
-                      matchedApplicant?.email ?? activeThread?.userEmail ?? null;
-                    const targetName =
-                      matchedApplicant?.name ?? activeThread?.userName ?? null;
-                    const threadMessages = matchedApplicant
-                      ? []
-                      : activeThread?.messages ?? [];
-
-                    if (!targetEmail || !targetName) {
-                      return (
-                        <div className="flex-1 flex items-center justify-center p-10 text-center text-sm text-slate-500 dark:text-slate-400">
-                          Select a customer thread to read messages and reply directly.
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                  {/* Thread List + New Conversation Composer */}
+                  <div className="lg:col-span-5 bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+                    <div className="p-3.5 border-b border-slate-200 dark:border-slate-800 space-y-3">
+                      <div className="flex items-center gap-2">
+                        <div className="relative flex-1">
+                          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            type="text"
+                            value={messageQuery}
+                            onChange={(e) => setMessageQuery(e.target.value)}
+                            placeholder="Search customer messages..."
+                            aria-label="Search customer messages"
+                            className="w-full h-9 pl-9 pr-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424]"
+                          />
                         </div>
-                      );
-                    }
-
-                    return (
-                      <>
-                        <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
-                          <div className="min-w-0">
-                            <h2 className="text-sm font-bold text-[#21252C] dark:text-white truncate">
-                              {targetName}
-                            </h2>
-                            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                              {targetEmail}
-                            </p>
-                          </div>
-                          <span className="text-xs font-semibold text-[#7A1424] dark:text-[#F8951E]">
-                            Replying as {adminSettings.displayName}
-                          </span>
-                        </div>
-
-                        <div className="flex-1 p-4 sm:p-5 space-y-3 overflow-y-auto max-h-[340px] bg-slate-50/70 dark:bg-[#0B0F17]/60">
-                          {threadMessages.length === 0 ? (
-                            <p className="text-xs text-slate-500 dark:text-slate-400 text-center py-8">
-                              Start a direct conversation with {targetName} about their seller application.
-                            </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNewMsgOpen((prev) => !prev);
+                            setNewMsgError('');
+                          }}
+                          className="h-9 px-3 rounded-lg bg-[#7A1424] hover:bg-[#5E0E1B] text-white text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          {newMsgOpen ? (
+                            <>
+                              <X className="w-3.5 h-3.5" />
+                              <span>Close</span>
+                            </>
                           ) : (
-                            threadMessages.map((msg) => {
-                              const isAdmin = msg.sender === 'admin';
-                              return (
-                                <div
-                                  key={msg.id}
-                                  className={`flex flex-col ${isAdmin ? 'items-end' : 'items-start'}`}
-                                >
-                                  <span className="text-[10px] text-slate-400 mb-1 px-1">
-                                    {isAdmin ? `${adminSettings.displayName} (Admin)` : targetName}
-                                  </span>
-                                  <div
-                                    className={`max-w-[82%] px-3.5 py-2.5 rounded-2xl text-sm leading-relaxed ${
-                                      isAdmin
-                                        ? 'bg-[#7A1424] text-white rounded-br-sm'
-                                        : 'bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-800 text-[#21252C] dark:text-slate-100 rounded-bl-sm'
-                                    }`}
-                                  >
-                                    {msg.body}
-                                  </div>
-                                </div>
-                              );
-                            })
+                            <>
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>New Message</span>
+                            </>
                           )}
-                        </div>
+                        </button>
+                      </div>
 
+                      {newMsgOpen && (
                         <form
                           onSubmit={(e) => {
                             e.preventDefault();
-                            if (!adminReplyDraft.trim()) return;
-                            sendDirectMessage(adminReplyDraft, {
-                              asAdminToEmail: targetEmail,
-                              asAdminToName: targetName,
-                            });
-                            markThreadRead(targetEmail, 'admin');
-                            setComposedApplicant(null);
-                            setAdminReplyDraft('');
+                            const cleanName = newMsgName.trim();
+                            const cleanEmail = newMsgEmail.trim().toLowerCase();
+                            if (!cleanName || !cleanEmail.includes('@')) {
+                              setNewMsgError(
+                                'Enter a recipient name and valid email address.'
+                              );
+                              return;
+                            }
+                            setNewMsgError('');
+                            setSelectedThreadEmail(cleanEmail);
+                            setComposedApplicant({ email: cleanEmail, name: cleanName });
+                            setNewMsgOpen(false);
+                            setNewMsgRecipientKey('custom');
+                            setNewMsgName('');
+                            setNewMsgEmail('');
                           }}
-                          className="p-3.5 border-t border-slate-200 dark:border-slate-800 flex items-center gap-2"
+                          className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 space-y-2.5"
                         >
-                          <input
-                            type="text"
-                            value={adminReplyDraft}
-                            onChange={(e) => setAdminReplyDraft(e.target.value)}
-                            placeholder={`Message ${targetName}...`}
-                            aria-label="Admin reply message"
-                            className="flex-1 h-10 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424]"
-                          />
-                          <button
-                            type="submit"
-                            disabled={!adminReplyDraft.trim()}
-                            className="h-10 px-4 rounded-xl bg-[#7A1424] hover:bg-[#5E0E1B] disabled:opacity-45 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                            Start Conversation with User or Seller
+                          </p>
+                          <select
+                            aria-label="Choose existing recipient"
+                            value={newMsgRecipientKey}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setNewMsgRecipientKey(val);
+                              setNewMsgError('');
+                              if (val === 'custom') {
+                                setNewMsgName('');
+                                setNewMsgEmail('');
+                                return;
+                              }
+                              const matched = directRecipients.find(
+                                (r) => r.email.toLowerCase() === val.toLowerCase()
+                              );
+                              if (matched) {
+                                setNewMsgName(matched.name);
+                                setNewMsgEmail(matched.email);
+                              }
+                            }}
+                            className="w-full h-9 px-2.5 rounded-lg bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-700 text-xs text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424]"
                           >
-                            <Send className="w-3.5 h-3.5" />
-                            <span>Send Reply</span>
-                          </button>
+                            <option value="custom">Enter custom customer email...</option>
+                            {directRecipients.map((recipient) => (
+                              <option key={recipient.email} value={recipient.email}>
+                                {recipient.name} — {recipient.roleLabel} ({recipient.email})
+                              </option>
+                            ))}
+                          </select>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <input
+                              type="text"
+                              value={newMsgName}
+                              onChange={(e) => setNewMsgName(e.target.value)}
+                              placeholder="Customer name"
+                              aria-label="Recipient name"
+                              className="h-9 px-2.5 rounded-lg bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-700 text-xs text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424]"
+                            />
+                            <input
+                              type="email"
+                              value={newMsgEmail}
+                              onChange={(e) => setNewMsgEmail(e.target.value)}
+                              placeholder="customer@email.com"
+                              aria-label="Recipient email"
+                              className="h-9 px-2.5 rounded-lg bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-700 text-xs text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424]"
+                            />
+                          </div>
+                          {newMsgError && (
+                            <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                              {newMsgError}
+                            </p>
+                          )}
+                          <div className="flex justify-end">
+                            <button
+                              type="submit"
+                              className="px-3 py-1.5 rounded-lg bg-[#7A1424] hover:bg-[#5E0E1B] text-white text-xs font-semibold cursor-pointer"
+                            >
+                              Open Thread
+                            </button>
+                          </div>
                         </form>
-                      </>
-                    );
-                  })()}
+                      )}
+                    </div>
+
+                    {messageThreads.length === 0 ? (
+                      <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+                        No direct customer messages yet. Messages sent from User Portal (/more or /contact) appear here.
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-slate-200/70 dark:divide-slate-800/70 max-h-[480px] overflow-y-auto">
+                        {messageThreads.map((thread) => {
+                          const selected =
+                            !composedApplicant &&
+                            activeThread?.userEmail.toLowerCase() ===
+                              thread.userEmail.toLowerCase();
+                          return (
+                            <button
+                              key={thread.userEmail}
+                              type="button"
+                              onClick={() => {
+                                setComposedApplicant(null);
+                                setSelectedThreadEmail(thread.userEmail);
+                                markThreadRead(thread.userEmail, 'admin');
+                              }}
+                              className={`w-full p-4 text-left transition-colors cursor-pointer ${
+                                selected
+                                  ? 'bg-[#7A1424]/8 dark:bg-[#F8951E]/10'
+                                  : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-sm font-bold text-[#21252C] dark:text-white truncate">
+                                  {thread.userName}
+                                </span>
+                                {thread.unreadForAdmin > 0 && (
+                                  <span className="px-2 py-0.5 rounded-full bg-[#7A1424] text-white text-[10px] font-bold tabular-nums shrink-0">
+                                    {thread.unreadForAdmin} new
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-slate-400 truncate">
+                                {thread.userEmail}
+                              </p>
+                              <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 truncate">
+                                {thread.lastMessage.sender === 'admin' ? 'You: ' : ''}
+                                {thread.lastMessage.body}
+                              </p>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Conversation Thread & Admin Reply */}
+                  <div className="lg:col-span-7 bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col min-h-[440px]">
+                    {(() => {
+                      const matchedApplicant =
+                        composedApplicant &&
+                        (!activeThread ||
+                          activeThread.userEmail.toLowerCase() !==
+                            composedApplicant.email.toLowerCase())
+                          ? composedApplicant
+                          : null;
+                      const targetEmail =
+                        matchedApplicant?.email ?? activeThread?.userEmail ?? null;
+                      const targetName =
+                        matchedApplicant?.name ?? activeThread?.userName ?? null;
+                      const threadMessages = matchedApplicant
+                        ? []
+                        : activeThread?.messages ?? [];
+
+                      if (!targetEmail || !targetName) {
+                        return (
+                          <div className="flex-1 flex flex-col items-center justify-center p-10 text-center text-sm text-slate-500 dark:text-slate-400 gap-2">
+                            <p>Select a customer thread to read messages and reply directly.</p>
+                            <p className="text-xs text-slate-400">
+                              Or click &ldquo;New Message&rdquo; to initiate a direct message to any customer or seller.
+                            </p>
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <>
+                          <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+                            <div className="min-w-0">
+                              <h2 className="text-sm font-bold text-[#21252C] dark:text-white truncate">
+                                {targetName}
+                              </h2>
+                              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                                {targetEmail}
+                              </p>
+                            </div>
+                            <span className="text-xs font-semibold text-[#7A1424] dark:text-[#F8951E] shrink-0">
+                              Replying as {adminSettings.displayName}
+                            </span>
+                          </div>
+
+                          <div className="flex-1 p-4 sm:p-5 space-y-3 overflow-y-auto max-h-[340px] bg-slate-50/70 dark:bg-[#0B0F17]/60">
+                            {threadMessages.length === 0 ? (
+                              <p className="text-xs text-slate-500 dark:text-slate-400 text-center py-8">
+                                Start a direct conversation with {targetName}. Your message will appear immediately in their User Portal inbox and on the More page.
+                              </p>
+                            ) : (
+                              threadMessages.map((msg) => {
+                                const isAdmin = msg.sender === 'admin';
+                                const shortTime = msg.createdAt
+                                  ? msg.createdAt.slice(0, 16).replace('T', ' ')
+                                  : '';
+                                return (
+                                  <div
+                                    key={msg.id}
+                                    className={`flex flex-col ${isAdmin ? 'items-end' : 'items-start'}`}
+                                  >
+                                    <span className="text-[10px] text-slate-400 mb-1 px-1">
+                                      {isAdmin
+                                        ? `${adminSettings.displayName} (Admin)`
+                                        : targetName}
+                                      {shortTime ? ` · ${shortTime}` : ''}
+                                    </span>
+                                    <div
+                                      className={`max-w-[82%] px-3.5 py-2.5 rounded-2xl text-sm leading-relaxed whitespace-pre-line ${
+                                        isAdmin
+                                          ? 'bg-[#7A1424] text-white rounded-br-sm'
+                                          : 'bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-800 text-[#21252C] dark:text-slate-100 rounded-bl-sm'
+                                      }`}
+                                    >
+                                      {msg.body}
+                                    </div>
+                                  </div>
+                                );
+                              })
+                            )}
+                          </div>
+
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              if (!adminReplyDraft.trim()) return;
+                              sendDirectMessage(adminReplyDraft, {
+                                asAdminToEmail: targetEmail,
+                                asAdminToName: targetName,
+                              });
+                              markThreadRead(targetEmail, 'admin');
+                              setSelectedThreadEmail(targetEmail);
+                              setComposedApplicant(null);
+                              setAdminReplyDraft('');
+                            }}
+                            className="p-3.5 border-t border-slate-200 dark:border-slate-800 flex items-center gap-2"
+                          >
+                            <input
+                              type="text"
+                              value={adminReplyDraft}
+                              onChange={(e) => setAdminReplyDraft(e.target.value)}
+                              placeholder={`Message ${targetName}...`}
+                              aria-label="Admin reply message"
+                              className="flex-1 h-10 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424]"
+                            />
+                            <button
+                              type="submit"
+                              disabled={!adminReplyDraft.trim()}
+                              className="h-10 px-4 rounded-xl bg-[#7A1424] hover:bg-[#5E0E1B] disabled:opacity-45 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                            >
+                              <Send className="w-3.5 h-3.5" />
+                              <span>Send Reply</span>
+                            </button>
+                          </form>
+                        </>
+                      );
+                    })()}
+                  </div>
                 </div>
               </div>
             )}
@@ -2223,11 +2434,16 @@ export function AdminDashboardPage() {
                 onOpenPostsTab={() => setActiveTab('posts')}
                 onOpenMessagesTab={() => setActiveTab('messages')}
                 onPreviewPath={(path) => navigate(path === '/' ? '/store' : path)}
+                requestedSubTab={requestedPagesSubTab}
               />
             )}
 
             {/* ADMIN SETTINGS & SECURITY TAB */}
-            {activeTab === 'settings' && <AdminSettingsSection />}
+            {activeTab === 'settings' && (
+              <AdminSettingsSection
+                onOpenContactSettings={() => openPagesSubTab('contact')}
+              />
+            )}
           </div>
         </div>
       </main>

@@ -20,9 +20,14 @@ import {
   validateAdminProfileSettings,
 } from '../../utils/admin';
 
-export function AdminSettingsSection() {
+interface AdminSettingsSectionProps {
+  onOpenContactSettings?: () => void;
+}
+
+export function AdminSettingsSection({ onOpenContactSettings }: AdminSettingsSectionProps) {
   const {
     adminSettings,
+    siteContent,
     updateAdminSettings,
     changeAdminPassword,
     resetAdminPreferences,
@@ -290,6 +295,26 @@ export function AdminSettingsSection() {
               </div>
             </div>
 
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="min-w-0 space-y-0.5 text-xs">
+                <p className="font-semibold text-[#21252C] dark:text-white">
+                  User Portal (/more) Help Desk Channels
+                </p>
+                <p className="text-slate-500 dark:text-slate-400 truncate">
+                  Phone: {siteContent.supportPhone || 'None'} · WhatsApp: {siteContent.whatsappNumber || 'None'} · {siteContent.socialLinks.filter((s) => s.visible).length} Socials
+                </p>
+              </div>
+              {onOpenContactSettings && (
+                <button
+                  type="button"
+                  onClick={onOpenContactSettings}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#151B26] text-xs font-semibold text-[#7A1424] dark:text-[#F8951E] hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap self-start sm:self-auto cursor-pointer"
+                >
+                  Edit Phone, WhatsApp &amp; Socials
+                </button>
+              )}
+            </div>
+
             <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
               {profileSaved ? (
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
@@ -298,7 +323,7 @@ export function AdminSettingsSection() {
                 </span>
               ) : (
                 <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Updates Admin Portal header, direct chat, and admin posts.
+                  Updates Admin Portal header, direct chat, More help desk, and admin posts.
                 </span>
               )}
               <button
@@ -552,7 +577,7 @@ export function AdminSettingsSection() {
                 <option value="listings">Products &amp; Services</option>
                 <option value="posts">Posts &amp; Comments</option>
                 <option value="carousel">Home Carousel</option>
-                <option value="pages">Pages &amp; Footer</option>
+                <option value="pages">More &amp; Pages</option>
                 <option value="sellers">Sellers &amp; Requests</option>
                 <option value="orders">Orders &amp; Payouts</option>
                 <option value="messages">Direct Messages</option>

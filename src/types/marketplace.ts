@@ -228,8 +228,27 @@ export interface FaqItem {
   answer: string;
 }
 
+export type SocialPlatform =
+  | 'instagram'
+  | 'youtube'
+  | 'tiktok'
+  | 'telegram'
+  | 'facebook'
+  | 'x'
+  | 'website';
+
+export interface SocialLinkConfig {
+  id: string;
+  platform: SocialPlatform;
+  label: string;
+  url: string;
+  visible: boolean;
+}
+
 export interface SiteContentConfig {
   footerLinks: FooterLinkConfig[];
+  moreTitle: string;
+  moreSubtitle: string;
   updatesTitle: string;
   updatesSubtitle: string;
   aboutTitle: string;
@@ -237,6 +256,11 @@ export interface SiteContentConfig {
   contactTitle: string;
   contactSubtitle: string;
   contactEmail: string;
+  supportPhone: string;
+  whatsappNumber: string;
+  supportHours: string;
+  supportLocation: string;
+  socialLinks: SocialLinkConfig[];
   faqTitle: string;
   faqs: FaqItem[];
   termsTitle: string;

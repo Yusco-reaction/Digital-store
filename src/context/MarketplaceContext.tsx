@@ -1349,7 +1349,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     const newMsg: DirectMessage = {
       id: `dm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       userEmail: targetEmail,
-      userName: isAdminReply ? `${stored.adminSettings.displayName} (Admin)` : targetName,
+      userName: targetName,
       sender: isAdminReply ? 'admin' : 'user',
       body: trimmed,
       createdAt: new Date().toISOString(),
@@ -1363,6 +1363,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     }));
     if (isAdminReply) {
       notify(`Reply sent to ${targetEmail}`, 'success');
+    } else {
+      notify(`Message sent to ${stored.adminSettings.displayName}`, 'success');
     }
   };
 

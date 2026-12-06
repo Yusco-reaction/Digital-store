@@ -13,15 +13,34 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useMarketplace } from '../../context/MarketplaceContext';
-import type { FaqItem, FooterLinkConfig, FooterSection } from '../../types/marketplace';
-import { validateFaqInput, validateFooterLinkInput } from '../../utils/siteContent';
+import type {
+  FaqItem,
+  FooterLinkConfig,
+  FooterSection,
+  SocialLinkConfig,
+  SocialPlatform,
+} from '../../types/marketplace';
+import {
+  validateFaqInput,
+  validateFooterLinkInput,
+  validateSocialLinkInput,
+  validateSupportContactInput,
+} from '../../utils/siteContent';
 
-type PageEditorTab = 'updates' | 'about' | 'contact' | 'faq' | 'terms' | 'privacy';
+export type PageEditorTab =
+  | 'more'
+  | 'updates'
+  | 'about'
+  | 'contact'
+  | 'faq'
+  | 'terms'
+  | 'privacy';
 
 interface AdminPagesSectionProps {
   onOpenPostsTab: () => void;
   onOpenMessagesTab: () => void;
   onPreviewPath: (path: string) => void;
+  requestedSubTab?: { tab: PageEditorTab; nonce: number } | null;
 }
 
 const SECTION_LABEL: Record<FooterSection, string> = {
@@ -31,9 +50,10 @@ const SECTION_LABEL: Record<FooterSection, string> = {
 };
 
 const PAGE_TABS: Array<{ id: PageEditorTab; label: string; path: string }> = [
+  { id: 'more', label: 'More Page', path: '/more' },
+  { id: 'contact', label: 'Contact & Socials', path: '/contact' },
   { id: 'updates', label: 'Creator Updates', path: '/updates' },
   { id: 'about', label: 'About Us', path: '/about' },
-  { id: 'contact', label: 'Contact', path: '/contact' },
   { id: 'faq', label: 'FAQ', path: '/faq' },
   { id: 'terms', label: 'Terms of Service', path: '/terms' },
   { id: 'privacy', label: 'Privacy Policy', path: '/privacy' },
@@ -41,6 +61,8 @@ const PAGE_TABS: Array<{ id: PageEditorTab; label: string; path: string }> = [
 
 function pathToEditorTab(path: string): PageEditorTab | null {
   switch (path.trim()) {
+    case '/more':
+      return 'more';
     case '/updates':
       return 'updates';
     case '/about':
@@ -62,10 +84,17 @@ export function AdminPagesSection({
   onOpenPostsTab,
   onOpenMessagesTab,
   onPreviewPath,
+  requestedSubTab,
 }: AdminPagesSectionProps) {
   const { siteContent, updateSiteContent, notify } = useMarketplace();
 
-  const [pageTab, setPageTab] = useState<PageEditorTab>('about');
+  const [pageTab, setPageTab] = useState<PageEditorTab>('more');
+
+  useEffect(() => {
+    if (requestedSubTab) {
+      setPageTab(requestedSubTab.tab);
+    }
+  }, [requestedSubTab]);
 
   // Footer link inline edit state
   const [editingLinkId, setEditingLinkId] = useState<string | null>(null);
@@ -81,6 +110,8 @@ export function AdminPagesSection({
   const [newLinkError, setNewLinkError] = useState('');
 
   // Page content draft states
+  const [moreTitle, setMoreTitle] = useState(siteContent.moreTitle);
+  const [moreSubtitle, setMoreSubtitle] = useState(siteContent.moreSubtitle);
   const [updatesTitle, setUpdatesTitle] = useState(siteContent.updatesTitle);
   const [updatesSubtitle, setUpdatesSubtitle] = useState(siteContent.updatesSubtitle);
   const [aboutTitle, setAboutTitle] = useState(siteContent.aboutTitle);
@@ -88,11 +119,27 @@ export function AdminPagesSection({
   const [contactTitle, setContactTitle] = useState(siteContent.contactTitle);
   const [contactSubtitle, setContactSubtitle] = useState(siteContent.contactSubtitle);
   const [contactEmail, setContactEmail] = useState(siteContent.contactEmail);
+  const [supportPhone, setSupportPhone] = useState(siteContent.supportPhone);
+  const [whatsappNumber, setWhatsappNumber] = useState(siteContent.whatsappNumber);
+  const [supportHours, setSupportHours] = useState(siteContent.supportHours);
+  const [supportLocation, setSupportLocation] = useState(siteContent.supportLocation);
   const [faqTitle, setFaqTitle] = useState(siteContent.faqTitle);
   const [termsTitle, setTermsTitle] = useState(siteContent.termsTitle);
   const [termsBody, setTermsBody] = useState(siteContent.termsBody);
   const [privacyTitle, setPrivacyTitle] = useState(siteContent.privacyTitle);
   const [privacyBody, setPrivacyBody] = useState(siteContent.privacyBody);
+
+  // Social media links CRUD states
+  const [editingSocialId, setEditingSocialId] = useState<string | null>(null);
+  const [editSocialPlatform, setEditSocialPlatform] = useState<SocialPlatform>('instagram');
+  const [editSocialLabel, setEditSocialLabel] = useState('');
+  const [editSocialUrl, setEditSocialUrl] = useState('');
+  const [editSocialError, setEditSocialError] = useState('');
+
+  const [newSocialPlatform, setNewSocialPlatform] = useState<SocialPlatform>('instagram');
+  const [newSocialLabel, setNewSocialLabel] = useState('');
+  const [newSocialUrl, setNewSocialUrl] = useState('');
+  const [newSocialError, setNewSocialError] = useState('');
 
   // FAQ CRUD states
   const [editingFaqId, setEditingFaqId] = useState<string | null>(null);
@@ -105,6 +152,8 @@ export function AdminPagesSection({
 
   // Keep local editor fields synchronized on reset or external updates
   useEffect(() => {
+    setMoreTitle(siteContent.moreTitle);
+    setMoreSubtitle(siteContent.moreSubtitle);
     setUpdatesTitle(siteContent.updatesTitle);
     setUpdatesSubtitle(siteContent.updatesSubtitle);
     setAboutTitle(siteContent.aboutTitle);
@@ -112,6 +161,10 @@ export function AdminPagesSection({
     setContactTitle(siteContent.contactTitle);
     setContactSubtitle(siteContent.contactSubtitle);
     setContactEmail(siteContent.contactEmail);
+    setSupportPhone(siteContent.supportPhone);
+    setWhatsappNumber(siteContent.whatsappNumber);
+    setSupportHours(siteContent.supportHours);
+    setSupportLocation(siteContent.supportLocation);
     setFaqTitle(siteContent.faqTitle);
     setTermsTitle(siteContent.termsTitle);
     setTermsBody(siteContent.termsBody);
@@ -161,7 +214,7 @@ export function AdminPagesSection({
           l.id === link.id ? { ...l, visible: !l.visible } : l
         ),
       }),
-      link.visible ? `Hidden "${link.label}" from Home footer` : `Shown "${link.label}" in Home footer`
+      link.visible ? `Hidden "${link.label}" from More page directory` : `Shown "${link.label}" in More page directory`
     );
   };
 
@@ -174,7 +227,7 @@ export function AdminPagesSection({
         ...prev,
         footerLinks: prev.footerLinks.filter((l) => l.id !== link.id),
       }),
-      `Removed "${link.label}" from Home footer`
+      `Removed "${link.label}" from More page directory`
     );
   };
 
@@ -203,6 +256,22 @@ export function AdminPagesSection({
     setNewLinkLabel('');
     setNewLinkPath('');
     setNewLinkError('');
+  };
+
+  const handleSaveMorePage = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!moreTitle.trim()) {
+      notify('More page heading cannot be empty.', 'error');
+      return;
+    }
+    updateSiteContent(
+      (prev) => ({
+        ...prev,
+        moreTitle: moreTitle.trim(),
+        moreSubtitle: moreSubtitle.trim(),
+      }),
+      'More page heading & intro updated'
+    );
   };
 
   const handleSaveUpdatesPage = (e: React.FormEvent) => {
@@ -239,8 +308,13 @@ export function AdminPagesSection({
 
   const handleSaveContactPage = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!contactTitle.trim() || !contactEmail.includes('@')) {
-      notify('Enter a valid Contact title and support email.', 'error');
+    if (!contactTitle.trim()) {
+      notify('Contact heading cannot be empty.', 'error');
+      return;
+    }
+    const contactCheck = validateSupportContactInput(contactEmail, supportPhone, whatsappNumber);
+    if (!contactCheck.valid) {
+      notify(contactCheck.error || 'Please check support contact details.', 'error');
       return;
     }
     updateSiteContent(
@@ -249,9 +323,98 @@ export function AdminPagesSection({
         contactTitle: contactTitle.trim(),
         contactSubtitle: contactSubtitle.trim(),
         contactEmail: contactEmail.trim(),
+        supportPhone: supportPhone.trim(),
+        whatsappNumber: whatsappNumber.trim(),
+        supportHours: supportHours.trim(),
+        supportLocation: supportLocation.trim(),
       }),
-      'Contact page updated'
+      'Admin contact & More support details updated'
     );
+  };
+
+  const startEditSocial = (social: SocialLinkConfig) => {
+    setEditingSocialId(social.id);
+    setEditSocialPlatform(social.platform);
+    setEditSocialLabel(social.label);
+    setEditSocialUrl(social.url);
+    setEditSocialError('');
+  };
+
+  const handleSaveSocial = (socialId: string) => {
+    const check = validateSocialLinkInput(editSocialLabel, editSocialUrl);
+    if (!check.valid) {
+      setEditSocialError(check.errors.label || check.errors.url || 'Invalid social link.');
+      return;
+    }
+    updateSiteContent(
+      (prev) => ({
+        ...prev,
+        socialLinks: prev.socialLinks.map((item) =>
+          item.id === socialId
+            ? {
+                ...item,
+                platform: editSocialPlatform,
+                label: editSocialLabel.trim(),
+                url: editSocialUrl.trim(),
+              }
+            : item
+        ),
+      }),
+      `Updated "${editSocialLabel.trim()}" social link`
+    );
+    setEditingSocialId(null);
+    setEditSocialError('');
+  };
+
+  const handleToggleSocialVisibility = (social: SocialLinkConfig) => {
+    updateSiteContent(
+      (prev) => ({
+        ...prev,
+        socialLinks: prev.socialLinks.map((item) =>
+          item.id === social.id ? { ...item, visible: !item.visible } : item
+        ),
+      }),
+      social.visible ? `Hidden "${social.label}" from More & Contact` : `Shown "${social.label}" on More & Contact`
+    );
+  };
+
+  const handleRemoveSocial = (social: SocialLinkConfig) => {
+    if (editingSocialId === social.id) {
+      setEditingSocialId(null);
+    }
+    updateSiteContent(
+      (prev) => ({
+        ...prev,
+        socialLinks: prev.socialLinks.filter((item) => item.id !== social.id),
+      }),
+      `Removed "${social.label}" social link`
+    );
+  };
+
+  const handleAddSocial = (e: React.FormEvent) => {
+    e.preventDefault();
+    const check = validateSocialLinkInput(newSocialLabel, newSocialUrl);
+    if (!check.valid) {
+      setNewSocialError(check.errors.label || check.errors.url || 'Enter a valid label and URL.');
+      return;
+    }
+    const created: SocialLinkConfig = {
+      id: `social-${Date.now()}`,
+      platform: newSocialPlatform,
+      label: newSocialLabel.trim(),
+      url: newSocialUrl.trim(),
+      visible: true,
+    };
+    updateSiteContent(
+      (prev) => ({
+        ...prev,
+        socialLinks: [...prev.socialLinks, created],
+      }),
+      `Added "${created.label}" social channel`
+    );
+    setNewSocialLabel('');
+    setNewSocialUrl('');
+    setNewSocialError('');
   };
 
   const handleSaveFaqTitle = (e: React.FormEvent) => {
@@ -372,13 +535,23 @@ export function AdminPagesSection({
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
       {/* Left Column: Footer Navigation Manager */}
       <section className="xl:col-span-5 bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
-          <h2 className="text-sm font-bold text-[#21252C] dark:text-white">
-            Home Footer Links
-          </h2>
-          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            Rename, hide, add, or permanently remove Creator Updates, Support, and Legal links shown in the Home footer.
-          </p>
+        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-bold text-[#21252C] dark:text-white">
+              More Page &amp; Footer Directory
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              Rename, hide, add, or remove Marketplace, Support, and Legal links shown on the /more page.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onPreviewPath('/more')}
+            className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-[#7A1424] dark:text-[#F8951E] hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 self-start sm:self-auto whitespace-nowrap cursor-pointer"
+          >
+            <span>Preview More</span>
+            <ExternalLink className="w-3.5 h-3.5" />
+          </button>
         </div>
 
         {siteContent.footerLinks.length === 0 ? (
@@ -671,6 +844,76 @@ export function AdminPagesSection({
         </div>
 
         <div className="p-5">
+          {pageTab === 'more' && (
+            <form onSubmit={handleSaveMorePage} className="space-y-4">
+              <div>
+                <label
+                  htmlFor="admin-more-title"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  More Page Heading
+                </label>
+                <input
+                  id="admin-more-title"
+                  type="text"
+                  value={moreTitle}
+                  onChange={(e) => setMoreTitle(e.target.value)}
+                  className="w-full h-10 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424]"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="admin-more-subtitle"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  More Page Intro Summary
+                </label>
+                <textarea
+                  id="admin-more-subtitle"
+                  rows={3}
+                  value={moreSubtitle}
+                  onChange={(e) => setMoreSubtitle(e.target.value)}
+                  className="w-full p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424]"
+                />
+              </div>
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300 space-y-2">
+                <p className="font-semibold text-[#21252C] dark:text-white">
+                  Synced Contact &amp; Help Channels on /more:
+                </p>
+                <p>
+                  Email: <span className="font-mono">{siteContent.contactEmail}</span> · Phone:{' '}
+                  <span className="font-mono">{siteContent.supportPhone || 'Not set'}</span> · WhatsApp:{' '}
+                  <span className="font-mono">{siteContent.whatsappNumber || 'Not set'}</span> · Socials:{' '}
+                  <span>{siteContent.socialLinks.filter((s) => s.visible).length} visible</span>
+                </p>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setPageTab('contact')}
+                    className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#151B26] font-semibold text-[#7A1424] dark:text-[#F8951E] cursor-pointer"
+                  >
+                    Edit Phone, WhatsApp &amp; Socials
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onOpenMessagesTab}
+                    className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#151B26] font-semibold text-[#21252C] dark:text-white cursor-pointer"
+                  >
+                    Open Customer Messages
+                  </button>
+                </div>
+              </div>
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-[10px] bg-[#7A1424] hover:bg-[#5E0E1B] text-white text-sm font-semibold cursor-pointer"
+                >
+                  Save More Page Intro
+                </button>
+              </div>
+            </form>
+          )}
+
           {pageTab === 'updates' && (
             <form onSubmit={handleSaveUpdatesPage} className="space-y-4">
               <div>
@@ -765,71 +1008,372 @@ export function AdminPagesSection({
           )}
 
           {pageTab === 'contact' && (
-            <form onSubmit={handleSaveContactPage} className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-6">
+              <form onSubmit={handleSaveContactPage} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label
+                      htmlFor="admin-contact-title"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                    >
+                      Contact Heading
+                    </label>
+                    <input
+                      id="admin-contact-title"
+                      type="text"
+                      value={contactTitle}
+                      onChange={(e) => setContactTitle(e.target.value)}
+                      className="w-full h-10 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424]"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="admin-contact-email"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                    >
+                      Support Email
+                    </label>
+                    <input
+                      id="admin-contact-email"
+                      type="email"
+                      value={contactEmail}
+                      onChange={(e) => setContactEmail(e.target.value)}
+                      className="w-full h-10 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424]"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label
+                      htmlFor="admin-support-phone"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                    >
+                      Admin Phone Number
+                    </label>
+                    <input
+                      id="admin-support-phone"
+                      type="text"
+                      value={supportPhone}
+                      onChange={(e) => setSupportPhone(e.target.value)}
+                      placeholder="+255 712 345 678"
+                      className="w-full h-10 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424]"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="admin-whatsapp-number"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                    >
+                      WhatsApp Number or wa.me Link
+                    </label>
+                    <input
+                      id="admin-whatsapp-number"
+                      type="text"
+                      value={whatsappNumber}
+                      onChange={(e) => setWhatsappNumber(e.target.value)}
+                      placeholder="+255 712 345 678"
+                      className="w-full h-10 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424]"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label
+                      htmlFor="admin-support-hours"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                    >
+                      Support Hours
+                    </label>
+                    <input
+                      id="admin-support-hours"
+                      type="text"
+                      value={supportHours}
+                      onChange={(e) => setSupportHours(e.target.value)}
+                      placeholder="Mon – Sat · 08:00 – 20:00 EAT"
+                      className="w-full h-10 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424]"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="admin-support-location"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                    >
+                      Location
+                    </label>
+                    <input
+                      id="admin-support-location"
+                      type="text"
+                      value={supportLocation}
+                      onChange={(e) => setSupportLocation(e.target.value)}
+                      placeholder="Dar es Salaam, Tanzania"
+                      className="w-full h-10 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424]"
+                    />
+                  </div>
+                </div>
+
                 <div>
                   <label
-                    htmlFor="admin-contact-title"
+                    htmlFor="admin-contact-subtitle"
                     className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
                   >
-                    Contact Heading
+                    Subtitle
                   </label>
-                  <input
-                    id="admin-contact-title"
-                    type="text"
-                    value={contactTitle}
-                    onChange={(e) => setContactTitle(e.target.value)}
-                    className="w-full h-10 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424]"
+                  <textarea
+                    id="admin-contact-subtitle"
+                    rows={2}
+                    value={contactSubtitle}
+                    onChange={(e) => setContactSubtitle(e.target.value)}
+                    className="w-full p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424]"
                   />
                 </div>
-                <div>
-                  <label
-                    htmlFor="admin-contact-email"
-                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <button
+                    type="button"
+                    onClick={onOpenMessagesTab}
+                    className="px-3.5 py-2 rounded-[10px] border border-slate-200 dark:border-slate-700 text-xs font-semibold text-[#7A1424] dark:text-[#F8951E] hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    Support Email
-                  </label>
-                  <input
-                    id="admin-contact-email"
-                    type="email"
-                    value={contactEmail}
-                    onChange={(e) => setContactEmail(e.target.value)}
-                    className="w-full h-10 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424]"
-                  />
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    <span>View Customer Inquiries</span>
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-[10px] bg-[#7A1424] hover:bg-[#5E0E1B] text-white text-sm font-semibold cursor-pointer"
+                  >
+                    Save Contact Details
+                  </button>
                 </div>
-              </div>
-              <div>
-                <label
-                  htmlFor="admin-contact-subtitle"
-                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+              </form>
+
+              {/* Social Media Channels Manager */}
+              <div className="pt-5 border-t border-slate-200 dark:border-slate-800 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-bold text-[#21252C] dark:text-white">
+                      Social Media Links ({siteContent.socialLinks.length})
+                    </h3>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Shown on the More page (/more) and Contact page (/contact).
+                    </p>
+                  </div>
+                </div>
+
+                {siteContent.socialLinks.length === 0 ? (
+                  <div className="p-4 rounded-xl border border-dashed border-slate-200 dark:border-slate-800 text-center text-xs text-slate-500 dark:text-slate-400">
+                    No social links configured. Add one below.
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {siteContent.socialLinks.map((social) => {
+                      const isEditing = editingSocialId === social.id;
+                      return (
+                        <div
+                          key={social.id}
+                          className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-2.5"
+                        >
+                          {isEditing ? (
+                            <div className="space-y-2.5">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                <div>
+                                  <label
+                                    htmlFor={`edit-social-platform-${social.id}`}
+                                    className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1"
+                                  >
+                                    Platform
+                                  </label>
+                                  <select
+                                    id={`edit-social-platform-${social.id}`}
+                                    value={editSocialPlatform}
+                                    onChange={(e) =>
+                                      setEditSocialPlatform(e.target.value as SocialPlatform)
+                                    }
+                                    className="w-full h-9 px-2.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424]"
+                                  >
+                                    <option value="instagram">Instagram</option>
+                                    <option value="youtube">YouTube</option>
+                                    <option value="tiktok">TikTok</option>
+                                    <option value="telegram">Telegram</option>
+                                    <option value="facebook">Facebook</option>
+                                    <option value="x">X / Twitter</option>
+                                    <option value="website">Website</option>
+                                  </select>
+                                </div>
+                                <div>
+                                  <label
+                                    htmlFor={`edit-social-label-${social.id}`}
+                                    className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1"
+                                  >
+                                    Display Label
+                                  </label>
+                                  <input
+                                    id={`edit-social-label-${social.id}`}
+                                    type="text"
+                                    value={editSocialLabel}
+                                    onChange={(e) => setEditSocialLabel(e.target.value)}
+                                    className="w-full h-9 px-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424]"
+                                  />
+                                </div>
+                              </div>
+                              <div>
+                                <label
+                                  htmlFor={`edit-social-url-${social.id}`}
+                                  className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1"
+                                >
+                                  Profile URL
+                                </label>
+                                <input
+                                  id={`edit-social-url-${social.id}`}
+                                  type="url"
+                                  value={editSocialUrl}
+                                  onChange={(e) => setEditSocialUrl(e.target.value)}
+                                  className="w-full h-9 px-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-mono text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424]"
+                                />
+                              </div>
+                              {editSocialError && (
+                                <p className="text-xs text-red-600 dark:text-red-400">
+                                  {editSocialError}
+                                </p>
+                              )}
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => handleSaveSocial(social.id)}
+                                  className="px-3 py-1.5 rounded-lg bg-[#7A1424] hover:bg-[#5E0E1B] text-white text-xs font-semibold cursor-pointer"
+                                >
+                                  Save Social
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingSocialId(null);
+                                    setEditSocialError('');
+                                  }}
+                                  className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <span
+                                    className={`text-xs font-bold ${
+                                      social.visible
+                                        ? 'text-[#21252C] dark:text-white'
+                                        : 'text-slate-400 line-through'
+                                    }`}
+                                  >
+                                    {social.label}
+                                  </span>
+                                  <span
+                                    className={`text-[11px] font-medium ${
+                                      social.visible
+                                        ? 'text-emerald-700 dark:text-emerald-400'
+                                        : 'text-slate-400'
+                                    }`}
+                                  >
+                                    {social.visible ? 'Visible' : 'Hidden'}
+                                  </span>
+                                </div>
+                                <p className="mt-0.5 text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                                  {social.url}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleSocialVisibility(social)}
+                                  aria-label={`${social.visible ? 'Hide' : 'Show'} ${social.label}`}
+                                  className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                >
+                                  {social.visible ? (
+                                    <Eye className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <EyeOff className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => startEditSocial(social)}
+                                  aria-label={`Edit social ${social.label}`}
+                                  className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveSocial(social)}
+                                  aria-label={`Remove social ${social.label}`}
+                                  className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <form
+                  onSubmit={handleAddSocial}
+                  className="p-4 rounded-xl bg-slate-50/80 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 space-y-3"
                 >
-                  Subtitle
-                </label>
-                <textarea
-                  id="admin-contact-subtitle"
-                  rows={2}
-                  value={contactSubtitle}
-                  onChange={(e) => setContactSubtitle(e.target.value)}
-                  className="w-full p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424]"
-                />
+                  <p className="text-xs font-bold text-[#21252C] dark:text-white">
+                    Add Social Media Channel
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <select
+                      aria-label="New social platform"
+                      value={newSocialPlatform}
+                      onChange={(e) => setNewSocialPlatform(e.target.value as SocialPlatform)}
+                      className="w-full h-9 px-2.5 rounded-lg bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-800 text-xs text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424]"
+                    >
+                      <option value="instagram">Instagram</option>
+                      <option value="youtube">YouTube</option>
+                      <option value="tiktok">TikTok</option>
+                      <option value="telegram">Telegram</option>
+                      <option value="facebook">Facebook</option>
+                      <option value="x">X / Twitter</option>
+                      <option value="website">Website</option>
+                    </select>
+                    <input
+                      aria-label="New social label"
+                      type="text"
+                      value={newSocialLabel}
+                      onChange={(e) => setNewSocialLabel(e.target.value)}
+                      placeholder="Label (e.g. Facebook Page)"
+                      className="w-full h-9 px-3 rounded-lg bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-800 text-xs text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424]"
+                    />
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      aria-label="New social URL"
+                      type="url"
+                      value={newSocialUrl}
+                      onChange={(e) => setNewSocialUrl(e.target.value)}
+                      placeholder="https://instagram.com/yourhandle"
+                      className="flex-1 h-9 px-3 rounded-lg bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-800 text-xs font-mono text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424]"
+                    />
+                    <button
+                      type="submit"
+                      className="h-9 px-3.5 rounded-lg bg-[#7A1424] hover:bg-[#5E0E1B] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add Channel</span>
+                    </button>
+                  </div>
+                  {newSocialError && (
+                    <p className="text-xs text-red-600 dark:text-red-400">{newSocialError}</p>
+                  )}
+                </form>
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={onOpenMessagesTab}
-                  className="px-3.5 py-2 rounded-[10px] border border-slate-200 dark:border-slate-700 text-xs font-semibold text-[#7A1424] dark:text-[#F8951E] hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <MessageSquare className="w-3.5 h-3.5" />
-                  <span>View Customer Inquiries</span>
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-[10px] bg-[#7A1424] hover:bg-[#5E0E1B] text-white text-sm font-semibold cursor-pointer"
-                >
-                  Save Contact Settings
-                </button>
-              </div>
-            </form>
+            </div>
           )}
 
           {pageTab === 'faq' && (

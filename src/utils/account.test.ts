@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { CreatorRequest, DirectMessage, UserSession } from '../types/marketplace';
 import {
+  buildAdminDirectContactRecipients,
   canUserPublishToMarketplace,
+  countUnreadAdminRepliesForUser,
   deriveUserHandle,
   getCreatorRequestStatusForUser,
   groupDirectMessageThreads,
@@ -143,4 +145,54 @@ test('groupDirectMessageThreads organizes messages per customer and tracks unrea
   const filtered = groupDirectMessageThreads(messages, 'malipo');
   assert.equal(filtered.length, 1);
   assert.equal(filtered[0].userEmail, 'amani@example.com');
+});
+
+test('countUnreadAdminRepliesForUser and buildAdminDirectContactRecipients link users and admin threads', () => {
+  const messages: DirectMessage[] = [
+    {
+      id: 'm1',
+      userEmail: 'johamkima@gmail.com',
+      userName: 'Joha Mkima',
+      sender: 'admin',
+      body: 'Tumepokea ujumbe wako.',
+      createdAt: '2026-12-01T10:00:00.000Z',
+      readByAdmin: true,
+      readByUser: false,
+    },
+    {
+      id: 'm2',
+      userEmail: 'johamkima@gmail.com',
+      userName: 'Joha Mkima',
+      sender: 'admin',
+      body: 'Tayari imekamilika.',
+      createdAt: '2026-12-01T10:05:00.000Z',
+      readByAdmin: true,
+      readByUser: true,
+    },
+  ];
+  assert.equal(countUnreadAdminRepliesForUser(messages, 'johamkima@gmail.com'), 1);
+  assert.equal(countUnreadAdminRepliesForUser(messages, 'other@example.com'), 0);
+
+  const threads = groupDirectMessageThreads(messages);
+  const recipients = buildAdminDirectContactRecipients(
+    [
+      {
+        handle: 'salim',
+        name: 'Salim Studio',
+        tagline: 'Design',
+        bio: 'Bio',
+        initials: 'SS',
+        accentColor: '#7A1424',
+        verified: true,
+        followersCount: 12,
+        email: 'salim@example.com',
+      },
+    ],
+    [],
+    threads,
+    SAMPLE_CUSTOMER
+  );
+  assert.equal(recipients.length, 2);
+  assert.equal(recipients[0].email, 'johamkima@gmail.com');
+  assert.equal(recipients[1].email, 'salim@example.com');
 });

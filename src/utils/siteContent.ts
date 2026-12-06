@@ -2,6 +2,8 @@ import type {
   FooterLinkConfig,
   FooterSection,
   SiteContentConfig,
+  SocialLinkConfig,
+  SocialPlatform,
 } from '../types/marketplace';
 
 export const DEFAULT_FOOTER_LINKS: FooterLinkConfig[] = [
@@ -55,8 +57,52 @@ export const DEFAULT_FOOTER_LINKS: FooterLinkConfig[] = [
   },
 ];
 
+export const DEFAULT_SOCIAL_LINKS: SocialLinkConfig[] = [
+  {
+    id: 'social-instagram',
+    platform: 'instagram',
+    label: 'Instagram',
+    url: 'https://instagram.com/ibnstore.ea',
+    visible: true,
+  },
+  {
+    id: 'social-youtube',
+    platform: 'youtube',
+    label: 'YouTube',
+    url: 'https://youtube.com/@ibnstore',
+    visible: true,
+  },
+  {
+    id: 'social-tiktok',
+    platform: 'tiktok',
+    label: 'TikTok',
+    url: 'https://tiktok.com/@ibnstore',
+    visible: true,
+  },
+  {
+    id: 'social-telegram',
+    platform: 'telegram',
+    label: 'Telegram',
+    url: 'https://t.me/ibnstore',
+    visible: true,
+  },
+];
+
+const VALID_SOCIAL_PLATFORMS: SocialPlatform[] = [
+  'instagram',
+  'youtube',
+  'tiktok',
+  'telegram',
+  'facebook',
+  'x',
+  'website',
+];
+
 export const DEFAULT_SITE_CONTENT: SiteContentConfig = {
   footerLinks: DEFAULT_FOOTER_LINKS,
+  moreTitle: 'More, Help Desk & Marketplace Directory',
+  moreSubtitle:
+    'The premium marketplace for digital products in East Africa. Buy & sell with mobile money, reach Admin support directly, or explore guides and policies below.',
   updatesTitle: 'Creator Updates & Guides',
   updatesSubtitle: 'Announcements, guides, and stories from Ibnstore creators across East Africa.',
   aboutTitle: 'About Ibnstore',
@@ -69,6 +115,11 @@ export const DEFAULT_SITE_CONTENT: SiteContentConfig = {
   contactSubtitle:
     'Need help with a mobile money purchase or seller verification? Send us a note below.',
   contactEmail: 'support@ibnstore.store',
+  supportPhone: '+255 712 345 678',
+  whatsappNumber: '+255 712 345 678',
+  supportHours: 'Mon – Sat · 08:00 – 20:00 EAT',
+  supportLocation: 'Dar es Salaam, Tanzania',
+  socialLinks: DEFAULT_SOCIAL_LINKS,
   faqTitle: 'Frequently Asked Questions',
   faqs: [
     {
@@ -134,6 +185,14 @@ export function normalizeSiteContent(
             Boolean(l && typeof l.id === 'string' && typeof l.label === 'string' && typeof l.path === 'string')
         )
       : DEFAULT_FOOTER_LINKS,
+    moreTitle:
+      typeof raw.moreTitle === 'string' && raw.moreTitle.trim()
+        ? raw.moreTitle
+        : DEFAULT_SITE_CONTENT.moreTitle,
+    moreSubtitle:
+      typeof raw.moreSubtitle === 'string'
+        ? raw.moreSubtitle
+        : DEFAULT_SITE_CONTENT.moreSubtitle,
     updatesTitle:
       typeof raw.updatesTitle === 'string' && raw.updatesTitle.trim()
         ? raw.updatesTitle
@@ -160,6 +219,39 @@ export function normalizeSiteContent(
       typeof raw.contactEmail === 'string' && raw.contactEmail.trim()
         ? raw.contactEmail
         : DEFAULT_SITE_CONTENT.contactEmail,
+    supportPhone:
+      typeof raw.supportPhone === 'string'
+        ? raw.supportPhone
+        : DEFAULT_SITE_CONTENT.supportPhone,
+    whatsappNumber:
+      typeof raw.whatsappNumber === 'string'
+        ? raw.whatsappNumber
+        : DEFAULT_SITE_CONTENT.whatsappNumber,
+    supportHours:
+      typeof raw.supportHours === 'string'
+        ? raw.supportHours
+        : DEFAULT_SITE_CONTENT.supportHours,
+    supportLocation:
+      typeof raw.supportLocation === 'string'
+        ? raw.supportLocation
+        : DEFAULT_SITE_CONTENT.supportLocation,
+    socialLinks: Array.isArray(raw.socialLinks)
+      ? raw.socialLinks
+          .filter(
+            (s): s is SocialLinkConfig =>
+              Boolean(
+                s &&
+                  typeof s.id === 'string' &&
+                  typeof s.label === 'string' &&
+                  typeof s.url === 'string'
+              )
+          )
+          .map((s) => ({
+            ...s,
+            platform: VALID_SOCIAL_PLATFORMS.includes(s.platform) ? s.platform : 'website',
+            visible: typeof s.visible === 'boolean' ? s.visible : true,
+          }))
+      : DEFAULT_SOCIAL_LINKS,
     faqTitle:
       typeof raw.faqTitle === 'string' && raw.faqTitle.trim()
         ? raw.faqTitle
@@ -185,6 +277,34 @@ export function getVisibleFooterLinksBySection(
   section: FooterSection
 ): FooterLinkConfig[] {
   return links.filter((link) => link.section === section && link.visible);
+}
+
+export function getVisibleSocialLinks(links: SocialLinkConfig[]): SocialLinkConfig[] {
+  return links.filter((link) => {
+    if (!link.visible) return false;
+    const clean = link.url.trim();
+    return clean.startsWith('https://') || clean.startsWith('http://');
+  });
+}
+
+export function buildTelHref(phone: string): string | null {
+  const cleaned = phone.replace(/[^\d+]/g, '');
+  const digitsOnly = cleaned.replace(/\D/g, '');
+  if (digitsOnly.length < 7) return null;
+  return `tel:${cleaned.startsWith('+') ? cleaned : digitsOnly}`;
+}
+
+export function buildWhatsAppHref(numberOrUrl: string): string | null {
+  const trimmed = numberOrUrl.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('https://wa.me/') || trimmed.startsWith('https://api.whatsapp.com/')) {
+    return trimmed;
+  }
+  const digits = trimmed.replace(/\D/g, '');
+  if (digits.length < 7) return null;
+  const internationalDigits =
+    digits.length === 10 && digits.startsWith('0') ? `255${digits.slice(1)}` : digits;
+  return `https://wa.me/${internationalDigits}`;
 }
 
 export function splitParagraphs(body: string): string[] {
@@ -221,4 +341,36 @@ export function validateFooterLinkInput(
     errors.path = 'Path must start with / or http.';
   }
   return { valid: Object.keys(errors).length === 0, errors };
+}
+
+export function validateSocialLinkInput(
+  label: string,
+  url: string
+): { valid: boolean; errors: { label?: string; url?: string } } {
+  const errors: { label?: string; url?: string } = {};
+  if (label.trim().length < 2) {
+    errors.label = 'Platform label must be at least 2 characters.';
+  }
+  const cleanUrl = url.trim();
+  if (!cleanUrl.startsWith('https://') && !cleanUrl.startsWith('http://')) {
+    errors.url = 'URL must start with https:// or http://.';
+  }
+  return { valid: Object.keys(errors).length === 0, errors };
+}
+
+export function validateSupportContactInput(
+  email: string,
+  phone: string,
+  whatsapp: string
+): { valid: boolean; error?: string } {
+  if (!email.trim() || !email.includes('@')) {
+    return { valid: false, error: 'Enter a valid support email address.' };
+  }
+  if (phone.trim() && !buildTelHref(phone)) {
+    return { valid: false, error: 'Support phone must contain at least 7 digits (or leave blank).' };
+  }
+  if (whatsapp.trim() && !buildWhatsAppHref(whatsapp)) {
+    return { valid: false, error: 'WhatsApp number or wa.me link is invalid (or leave blank).' };
+  }
+  return { valid: true };
 }

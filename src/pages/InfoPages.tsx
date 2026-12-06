@@ -1,7 +1,12 @@
-import { ChevronDown, Mail, Send } from 'lucide-react';
+import { ChevronDown, ExternalLink, Mail, MessageCircle, Phone, Send } from 'lucide-react';
 import { useState } from 'react';
 import { useMarketplace } from '../context/MarketplaceContext';
-import { splitParagraphs } from '../utils/siteContent';
+import {
+  buildTelHref,
+  buildWhatsAppHref,
+  getVisibleSocialLinks,
+  splitParagraphs,
+} from '../utils/siteContent';
 
 export function AboutPage() {
   const { siteContent } = useMarketplace();
@@ -77,11 +82,16 @@ export function FaqPage() {
 }
 
 export function ContactPage() {
-  const { notify, siteContent, submitContactMessage } = useMarketplace();
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
+  const { notify, siteContent, submitContactMessage, user, setAdminChatOpen, navigate } =
+    useMarketplace();
+  const [name, setName] = useState(user?.name ?? '');
+  const [email, setEmail] = useState(user?.email ?? '');
   const [message, setMessage] = useState('');
   const [sent, setSent] = useState(false);
+
+  const telHref = buildTelHref(siteContent.supportPhone);
+  const whatsappHref = buildWhatsAppHref(siteContent.whatsappNumber);
+  const visibleSocial = getVisibleSocialLinks(siteContent.socialLinks);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -91,6 +101,7 @@ export function ContactPage() {
     }
     submitContactMessage({ name, email, message });
     setSent(true);
+    setMessage('');
     notify('Message sent to Ibnstore Support', 'success');
   };
 
@@ -103,20 +114,89 @@ export function ContactPage() {
         <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
           {siteContent.contactSubtitle}
         </p>
-        {siteContent.contactEmail && (
-          <p className="mt-1.5 text-xs font-medium text-[#7A1424] dark:text-[#F8951E]">
-            Support Email: {siteContent.contactEmail}
-          </p>
+        <div className="mt-4 flex flex-wrap gap-2.5">
+          {siteContent.contactEmail && (
+            <a
+              href={`mailto:${siteContent.contactEmail}`}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-800 text-xs font-semibold text-[#7A1424] dark:text-[#F8951E] inline-flex items-center gap-2 hover:border-[#7A1424]/40 transition-colors"
+            >
+              <Mail className="w-3.5 h-3.5" />
+              <span>{siteContent.contactEmail}</span>
+            </a>
+          )}
+          {telHref && (
+            <a
+              href={telHref}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-800 text-xs font-semibold text-[#21252C] dark:text-white inline-flex items-center gap-2 hover:border-[#7A1424]/40 transition-colors"
+            >
+              <Phone className="w-3.5 h-3.5 text-[#7A1424] dark:text-[#F8951E]" />
+              <span>{siteContent.supportPhone}</span>
+            </a>
+          )}
+          {whatsappHref && (
+            <a
+              href={whatsappHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 text-xs font-semibold text-emerald-700 dark:text-emerald-300 inline-flex items-center gap-2 hover:border-emerald-400 transition-colors"
+            >
+              <MessageCircle className="w-3.5 h-3.5" />
+              <span>WhatsApp {siteContent.whatsappNumber}</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          )}
+        </div>
+        {visibleSocial.length > 0 && (
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-600 dark:text-slate-400">
+            <span className="font-semibold text-[#21252C] dark:text-slate-200">Social:</span>
+            {visibleSocial.map((social) => (
+              <a
+                key={social.id}
+                href={social.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-medium text-[#7A1424] dark:text-[#F8951E] hover:underline"
+              >
+                <span>{social.label}</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            ))}
+          </div>
         )}
       </div>
 
       {sent ? (
-        <div className="bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center space-y-3">
+        <div className="bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center space-y-4">
           <Mail className="w-8 h-8 text-[#7A1424] dark:text-[#F8951E] mx-auto" />
-          <h2 className="text-lg font-bold text-[#21252C] dark:text-white">Message Received</h2>
+          <h2 className="text-lg font-bold text-[#21252C] dark:text-white">Message Sent to Admin</h2>
           <p className="text-sm text-slate-600 dark:text-slate-400">
-            Our East Africa support desk will reply to {email} shortly.
+            Your message is now in the Admin Dashboard inbox. Replies will be sent to {email}.
           </p>
+          <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+            {user && (
+              <button
+                type="button"
+                onClick={() => setAdminChatOpen(true)}
+                className="px-4 py-2 rounded-[10px] bg-[#7A1424] hover:bg-[#5E0E1B] text-white text-xs font-semibold cursor-pointer"
+              >
+                Open Live Chat
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setSent(false)}
+              className="px-4 py-2 rounded-[10px] border border-slate-200 dark:border-slate-700 text-xs font-semibold text-[#21252C] dark:text-white cursor-pointer"
+            >
+              Send Another Message
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/more')}
+              className="px-4 py-2 rounded-[10px] text-xs font-semibold text-[#7A1424] dark:text-[#F8951E] hover:underline cursor-pointer"
+            >
+              Back to More
+            </button>
+          </div>
         </div>
       ) : (
         <form
