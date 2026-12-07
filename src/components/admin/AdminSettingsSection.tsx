@@ -1,5 +1,7 @@
 import {
   CheckCircle2,
+  Database,
+  Download,
   Eye,
   EyeOff,
   KeyRound,
@@ -10,15 +12,20 @@ import {
   ShieldCheck,
   Sliders,
   Sun,
+  Upload,
   UserCog,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useMarketplace } from '../../context/MarketplaceContext';
-import type { AdminDashboardTabId } from '../../types/marketplace';
 import {
-  calculatePlatformFee,
-  validateAdminProfileSettings,
-} from '../../utils/admin';
+  downloadLegacyBackupJson,
+  hasLegacyLocalStorageData,
+  importLegacyBackupToSupabase,
+  readLegacyLocalStorageJson,
+  type LegacyMigrationResult,
+} from '../../services/legacyMigration';
+import type { AdminDashboardTabId } from '../../types/marketplace';
+import { calculatePlatformFee, validateAdminProfileSettings } from '../../utils/admin';
 
 interface AdminSettingsSectionProps {
   onOpenContactSettings?: () => void;
@@ -32,6 +39,8 @@ export function AdminSettingsSection({ onOpenContactSettings }: AdminSettingsSec
     changeAdminPassword,
     resetAdminPreferences,
     adminSignOut,
+    refreshMarketplaceData,
+    notify,
     theme,
     toggleTheme,
   } = useMarketplace();
@@ -54,6 +63,7 @@ export function AdminSettingsSection({ onOpenContactSettings }: AdminSettingsSec
   const [confirmPasscode, setConfirmPasscode] = useState('');
   const [showCurrentPass, setShowCurrentPass] = useState(false);
   const [showNewPass, setShowNewPass] = useState(false);
+  const [updatingPassword, setUpdatingPassword] = useState(false);
   const [passwordErrors, setPasswordErrors] = useState<{
     currentPasscode?: string;
     newPasscode?: string;
@@ -82,6 +92,12 @@ export function AdminSettingsSection({ onOpenContactSettings }: AdminSettingsSec
   );
   const [govErrors, setGovErrors] = useState<{ platformFeePercent?: string }>({});
   const [govSaved, setGovSaved] = useState(false);
+
+  // Phase 6: Legacy localStorage migration state
+  const [hasLegacyData] = useState(() => hasLegacyLocalStorageData());
+  const [migrationJson, setMigrationJson] = useState('');
+  const [migrating, setMigrating] = useState(false);
+  const [migrationResult, setMigrationResult] = useState<LegacyMigrationResult | null>(null);
 
   useEffect(() => {
     setDisplayName(adminSettings.displayName);
@@ -128,23 +144,28 @@ export function AdminSettingsSection({ onOpenContactSettings }: AdminSettingsSec
     setProfileSaved(true);
   };
 
-  const handleUpdatePassword = (e: React.FormEvent) => {
+  const handleUpdatePassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    const result = changeAdminPassword({
-      currentPasscode,
-      newPasscode,
-      confirmPasscode,
-    });
-    if (!result.valid) {
-      setPasswordErrors(result.errors);
-      setPasswordSuccess(false);
-      return;
+    setUpdatingPassword(true);
+    try {
+      const result = await changeAdminPassword({
+        currentPasscode,
+        newPasscode,
+        confirmPasscode,
+      });
+      if (!result.valid) {
+        setPasswordErrors(result.errors);
+        setPasswordSuccess(false);
+        return;
+      }
+      setPasswordErrors({});
+      setCurrentPasscode('');
+      setNewPasscode('');
+      setConfirmPasscode('');
+      setPasswordSuccess(true);
+    } finally {
+      setUpdatingPassword(false);
     }
-    setPasswordErrors({});
-    setCurrentPasscode('');
-    setNewPasscode('');
-    setConfirmPasscode('');
-    setPasswordSuccess(true);
   };
 
   const handleSaveGovernance = (e: React.FormEvent) => {
@@ -174,6 +195,26 @@ export function AdminSettingsSection({ onOpenContactSettings }: AdminSettingsSec
       'Marketplace & dashboard controls saved'
     );
     setGovSaved(true);
+  };
+
+  const handleImportLegacyJson = async (raw: string) => {
+    if (!raw.trim()) {
+      notify('Paste backup JSON or load from browser storage first.', 'error');
+      return;
+    }
+    setMigrating(true);
+    try {
+      const result = await importLegacyBackupToSupabase(raw);
+      setMigrationResult(result);
+      if (result.ok) {
+        await refreshMarketplaceData();
+        notify('Legacy data imported into Supabase successfully', 'success');
+      } else if (result.error) {
+        notify(result.error, 'error');
+      }
+    } finally {
+      setMigrating(false);
+    }
   };
 
   return (
@@ -238,7 +279,7 @@ export function AdminSettingsSection({ onOpenContactSettings }: AdminSettingsSec
                   setEmail(e.target.value);
                   setProfileSaved(false);
                 }}
-                placeholder="admin@ibnstore.store"
+                placeholder="yuscoreaction4@gmail.com"
                 className="w-full h-10 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm font-mono text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E]"
               />
               {profileErrors.email && (
@@ -350,10 +391,8 @@ export function AdminSettingsSection({ onOpenContactSettings }: AdminSettingsSec
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   {adminSettings.passwordUpdatedAt
-                    ? `Custom password active · Last updated ${new Date(
-                        adminSettings.passwordUpdatedAt
-                      ).toLocaleDateString()}`
-                    : 'Default access password active · Change it for stronger Admin protection.'}
+                    ? `Password updated ${new Date(adminSettings.passwordUpdatedAt).toLocaleDateString()}`
+                    : 'Managed securely via Supabase Auth.'}
                 </p>
               </div>
             </div>
@@ -470,7 +509,7 @@ export function AdminSettingsSection({ onOpenContactSettings }: AdminSettingsSec
             <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
-                onClick={adminSignOut}
+                onClick={() => void adminSignOut()}
                 className="px-3.5 py-2 rounded-[10px] border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Lock className="w-3.5 h-3.5" />
@@ -479,10 +518,11 @@ export function AdminSettingsSection({ onOpenContactSettings }: AdminSettingsSec
 
               <button
                 type="submit"
-                className="px-4 py-2 rounded-[10px] bg-[#7A1424] hover:bg-[#5E0E1B] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                disabled={updatingPassword}
+                className="px-4 py-2 rounded-[10px] bg-[#7A1424] hover:bg-[#5E0E1B] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
               >
                 <KeyRound className="w-4 h-4" />
-                <span>Update Password</span>
+                <span>{updatingPassword ? 'Updating...' : 'Update Password'}</span>
               </button>
             </div>
           </form>
@@ -602,7 +642,7 @@ export function AdminSettingsSection({ onOpenContactSettings }: AdminSettingsSec
                   Require password sign-in on every visit
                 </p>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Locks the Admin Dashboard whenever the browser reloads so a password is required.
+                  Enforces strict Admin re-authentication rules across Admin portal sessions.
                 </p>
               </div>
             </label>
@@ -695,6 +735,118 @@ export function AdminSettingsSection({ onOpenContactSettings }: AdminSettingsSec
             </button>
           </div>
         </form>
+      </section>
+
+      {/* Card 4: Legacy localStorage Export & Supabase Import Migration */}
+      <section className="bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200/80 dark:border-slate-800">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-[#7A1424]/10 dark:bg-[#F8951E]/15 text-[#7A1424] dark:text-[#F8951E] flex items-center justify-center shrink-0">
+              <Database className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-[#21252C] dark:text-white">
+                Legacy Browser Data Export &amp; Migration
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Safely export pre-Supabase localStorage marketplace records and import them without duplicates.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {hasLegacyData && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const ok = downloadLegacyBackupJson();
+                    notify(ok ? 'Downloaded legacy JSON backup' : 'No local backup found', ok ? 'success' : 'error');
+                  }}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-[#21252C] dark:text-white hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Download Backup JSON</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const raw = readLegacyLocalStorageJson();
+                    if (raw) setMigrationJson(raw);
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-[#7A1424]/10 dark:bg-[#F8951E]/15 text-[#7A1424] dark:text-[#F8951E] text-xs font-semibold cursor-pointer"
+                >
+                  Load From Browser
+                </button>
+              </>
+            )}
+            <label className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-[#21252C] dark:text-white hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer">
+              <Upload className="w-3.5 h-3.5" />
+              <span>Load .JSON File</span>
+              <input
+                type="file"
+                accept="application/json,.json"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    if (typeof reader.result === 'string') {
+                      setMigrationJson(reader.result);
+                    }
+                  };
+                  reader.readAsText(file);
+                }}
+                className="sr-only"
+              />
+            </label>
+          </div>
+        </div>
+
+        <textarea
+          rows={3}
+          aria-label="Legacy JSON backup payload"
+          value={migrationJson}
+          onChange={(e) => setMigrationJson(e.target.value)}
+          placeholder="Paste legacy ibnstore_marketplace_state_v1 JSON or load a .json backup file to import into Supabase..."
+          className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-mono text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424]"
+        />
+
+        {migrationResult && (
+          <div
+            role="status"
+            className={`p-3 rounded-xl text-xs border ${
+              migrationResult.ok
+                ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-300'
+                : 'bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-900 text-red-700 dark:text-red-300'
+            }`}
+          >
+            {migrationResult.ok ? (
+              <span>
+                Imported {migrationResult.imported.creators} creators,{' '}
+                {migrationResult.imported.products} products,{' '}
+                {migrationResult.imported.posts} posts,{' '}
+                {migrationResult.imported.requests} seller requests,{' '}
+                {migrationResult.imported.messages} messages,{' '}
+                {migrationResult.imported.slides} slides ({migrationResult.skippedDuplicates} duplicates skipped).
+              </span>
+            ) : (
+              <span>{migrationResult.error}</span>
+            )}
+          </div>
+        )}
+
+        <div className="flex justify-end">
+          <button
+            type="button"
+            disabled={migrating || !migrationJson.trim()}
+            onClick={() => void handleImportLegacyJson(migrationJson)}
+            className="px-4 py-2 rounded-[10px] bg-[#7A1424] hover:bg-[#5E0E1B] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+          >
+            <Database className="w-4 h-4" />
+            <span>{migrating ? 'Migrating...' : 'Import Into Supabase'}</span>
+          </button>
+        </div>
       </section>
     </div>
   );

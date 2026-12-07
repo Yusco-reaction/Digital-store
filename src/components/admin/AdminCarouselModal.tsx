@@ -1,5 +1,7 @@
 import { ImagePlus, X } from 'lucide-react';
 import { useState } from 'react';
+import { isSupabaseConfigured } from '../../lib/supabase';
+import { uploadCoverImage } from '../../services/supabaseData';
 import type { CarouselSlide, Creator, Product } from '../../types/marketplace';
 import { ADMIN_DISPLAY_NAME, validateCarouselSlideForm } from '../../utils/admin';
 import { formatPriceTzs } from '../../utils/marketplace';
@@ -30,6 +32,7 @@ export function AdminCarouselModal({
   const [authorName, setAuthorName] = useState(initialSlide?.authorName ?? ADMIN_DISPLAY_NAME);
   const [imageUrl, setImageUrl] = useState(initialSlide?.imageUrl ?? '');
   const [active, setActive] = useState(initialSlide?.active ?? true);
+  const [uploadingImage, setUploadingImage] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   const handleProductPick = (selectedId: string) => {
@@ -47,16 +50,34 @@ export function AdminCarouselModal({
     }
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setImageUrl(reader.result);
+    if (isSupabaseConfigured) {
+      setUploadingImage(true);
+      try {
+        const publicUrl = await uploadCoverImage(file, 'carousel');
+        if (publicUrl) {
+          setImageUrl(publicUrl);
+          return;
+        }
+      } catch (err) {
+        setErrors((prev) => ({
+          ...prev,
+          imageUrl: err instanceof Error ? err.message : 'Slide image upload failed.',
+        }));
+      } finally {
+        setUploadingImage(false);
       }
-    };
-    reader.readAsDataURL(file);
+    } else {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') {
+          setImageUrl(reader.result);
+        }
+      };
+      reader.readAsDataURL(file);
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -145,11 +166,12 @@ export function AdminCarouselModal({
               </label>
               <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#7A1424]/10 dark:bg-[#F8951E]/15 text-[#7A1424] dark:text-[#F8951E] text-xs font-semibold cursor-pointer hover:opacity-90">
                 <ImagePlus className="w-3.5 h-3.5" />
-                <span>Upload Image</span>
+                <span>{uploadingImage ? 'Uploading...' : 'Upload Image'}</span>
                 <input
                   type="file"
                   accept="image/*"
-                  onChange={handleFileUpload}
+                  disabled={uploadingImage}
+                  onChange={(e) => void handleFileUpload(e)}
                   className="sr-only"
                 />
               </label>

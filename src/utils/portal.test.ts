@@ -1,47 +1,51 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import {
-  CAPACITOR_TARGET_SPECS,
+  buildCrossPortalUrl,
+  DEFAULT_ADMIN_PORTAL_URL,
+  DEFAULT_USER_PORTAL_URL,
   isAdminRoutePath,
-  normalizePortalPath,
-  shouldExitOnAndroidBack,
+  resolvePortalPath,
 } from './portal';
 
-test('normalizePortalPath isolates user and admin portals cleanly', () => {
-  assert.equal(normalizePortalPath('/', 'combined'), '/');
-  assert.equal(normalizePortalPath('/store?q=ai', 'combined'), '/store?q=ai');
-
-  assert.equal(normalizePortalPath('/', 'user'), '/store');
-  assert.equal(normalizePortalPath('/admin', 'user'), '/store');
-  assert.equal(normalizePortalPath('/user.html', 'user'), '/store');
-  assert.equal(normalizePortalPath('/browse?cat=Courses', 'user'), '/browse?cat=Courses');
-  assert.equal(normalizePortalPath('/more', 'user'), '/more');
-
-  assert.equal(normalizePortalPath('/store', 'admin'), '/');
-  assert.equal(normalizePortalPath('/?autostart=1', 'admin'), '/?autostart=1');
+test('resolvePortalPath keeps user routes root-relative in standalone user portal', () => {
+  assert.equal(resolvePortalPath('/store', 'user'), '/');
+  assert.equal(resolvePortalPath('/browse?q=python', 'user'), '/browse?q=python');
+  assert.equal(resolvePortalPath('/browse', 'admin'), '/');
+  assert.equal(resolvePortalPath('/store', 'combined'), '/store');
 });
 
-test('isAdminRoutePath and shouldExitOnAndroidBack identify root screens accurately', () => {
+test('isAdminRoutePath recognizes admin and root dashboard routes', () => {
   assert.equal(isAdminRoutePath('/'), true);
-  assert.equal(isAdminRoutePath('/admin/settings'), true);
+  assert.equal(isAdminRoutePath('/admin'), true);
+  assert.equal(isAdminRoutePath('/admin/orders'), true);
   assert.equal(isAdminRoutePath('/store'), false);
-
-  assert.equal(shouldExitOnAndroidBack('/store', 'user'), true);
-  assert.equal(shouldExitOnAndroidBack('/', 'user'), true);
-  assert.equal(shouldExitOnAndroidBack('/browse', 'user'), false);
-  assert.equal(shouldExitOnAndroidBack('/more', 'user'), false);
-  assert.equal(shouldExitOnAndroidBack('/', 'admin'), true);
+  assert.equal(isAdminRoutePath('/browse'), false);
 });
 
-test('CAPACITOR_TARGET_SPECS define independent package IDs and APK filenames', () => {
-  assert.equal(CAPACITOR_TARGET_SPECS.user.appId, 'com.digitalsoko.user');
-  assert.equal(CAPACITOR_TARGET_SPECS.user.appName, 'DigitalSoko');
-  assert.equal(CAPACITOR_TARGET_SPECS.user.apkFilename, 'digitalsoko-user-portal.apk');
+test('buildCrossPortalUrl resolves internal SPA links in combined mode and external URLs in split portals', () => {
+  assert.deepEqual(buildCrossPortalUrl('user', '/more', 'combined'), {
+    external: false,
+    url: '/more',
+  });
 
-  assert.equal(CAPACITOR_TARGET_SPECS.admin.appId, 'com.digitalsoko.admin');
-  assert.equal(CAPACITOR_TARGET_SPECS.admin.appName, 'DigitalSoko Admin');
-  assert.equal(CAPACITOR_TARGET_SPECS.admin.apkFilename, 'digitalsoko-admin-dashboard.apk');
+  assert.deepEqual(buildCrossPortalUrl('user', '/store', 'admin'), {
+    external: true,
+    url: DEFAULT_USER_PORTAL_URL,
+  });
 
-  assert.notEqual(CAPACITOR_TARGET_SPECS.user.appId, CAPACITOR_TARGET_SPECS.admin.appId);
-  assert.notEqual(CAPACITOR_TARGET_SPECS.user.webDir, CAPACITOR_TARGET_SPECS.admin.webDir);
+  assert.deepEqual(
+    buildCrossPortalUrl('user', '/more', 'admin', {
+      userPortalUrl: 'https://custom-user.onrender.com/',
+    }),
+    {
+      external: true,
+      url: 'https://custom-user.onrender.com/more',
+    }
+  );
+
+  assert.deepEqual(buildCrossPortalUrl('admin', '/', 'user'), {
+    external: true,
+    url: DEFAULT_ADMIN_PORTAL_URL,
+  });
 });

@@ -56,6 +56,8 @@ export interface DeliveredFile {
   format: string;
   dataUrl?: string;
   externalUrl?: string;
+  storageBucket?: string;
+  storagePath?: string;
 }
 
 export interface Product {
@@ -166,6 +168,7 @@ export interface UserSession {
 }
 
 export interface AdminSession {
+  userId: string;
   email: string;
   name: string;
   role: 'Super Admin';
@@ -186,7 +189,6 @@ export type AdminDashboardTabId =
 export interface AdminSettingsConfig {
   displayName: string;
   email: string;
-  passcode: string;
   roleLabel: string;
   supportBio: string;
   platformFeePercent: number;

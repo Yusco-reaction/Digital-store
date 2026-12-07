@@ -1,10 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ADMIN_DEMO_EMAIL,
-  ADMIN_DEMO_PASSCODE,
   ADMIN_DISPLAY_NAME,
-  authenticateAdmin,
   buildDefaultCarouselSlides,
   calculatePlatformFee,
   computeAdminMetrics,
@@ -24,11 +21,13 @@ import {
   mergeProductsWithOverrides,
   moveCarouselSlide,
   normalizeAdminSettings,
+  PRIMARY_ADMIN_EMAIL,
   validateAdminPasswordChange,
   validateAdminPostForm,
   validateAdminProductForm,
   validateAdminProfileSettings,
   validateAdminSellerForm,
+  validateAdminSignInInput,
   validateCarouselSlideForm,
   validateDeliveryConfig,
 } from './admin';
@@ -41,12 +40,12 @@ import {
   INITIAL_PRODUCTS,
 } from '../data/marketplaceData';
 
-test('authenticateAdmin validates Ibn rashidy admin credentials', () => {
+test('validateAdminSignInInput validates email and password format without hardcoded credentials', () => {
   assert.equal(ADMIN_DISPLAY_NAME, 'Ibn rashidy');
-  assert.equal(ADMIN_DEMO_EMAIL, 'admin@ibnstore.store');
-  assert.equal(authenticateAdmin(ADMIN_DEMO_EMAIL, ADMIN_DEMO_PASSCODE).valid, true);
-  assert.equal(authenticateAdmin('buyer@example.com', ADMIN_DEMO_PASSCODE).valid, false);
-  assert.equal(authenticateAdmin(ADMIN_DEMO_EMAIL, 'wrong').valid, false);
+  assert.equal(PRIMARY_ADMIN_EMAIL, 'yuscoreaction4@gmail.com');
+  assert.equal(validateAdminSignInInput(PRIMARY_ADMIN_EMAIL, 'StrongPass123').valid, true);
+  assert.equal(validateAdminSignInInput('invalid-email', 'StrongPass123').valid, false);
+  assert.equal(validateAdminSignInInput(PRIMARY_ADMIN_EMAIL, '123').valid, false);
 });
 
 test('calculatePlatformFee splits gross TZS into 10% platform fee and 90% creator payout', () => {
@@ -249,7 +248,7 @@ test('delivery helpers format file metadata, validate external URLs, and validat
   );
 });
 
-test('admin settings normalization, profile validation, password change, and dynamic authentication work securely', () => {
+test('admin settings normalization, profile validation, and password change validation work cleanly', () => {
   const normalized = normalizeAdminSettings({
     displayName: 'Ibn Rashidy Pro',
     email: 'PRO@IBNSTORE.STORE',
@@ -260,7 +259,7 @@ test('admin settings normalization, profile validation, password change, and dyn
   assert.equal(normalized.email, 'pro@ibnstore.store');
   assert.equal(normalized.platformFeePercent, 35);
   assert.equal(normalized.defaultAdminTab, 'settings');
-  assert.equal(normalized.passcode, DEFAULT_ADMIN_SETTINGS.passcode);
+  assert.equal(normalized.roleLabel, DEFAULT_ADMIN_SETTINGS.roleLabel);
 
   const badProfile = validateAdminProfileSettings({
     displayName: 'A',
@@ -275,8 +274,7 @@ test('admin settings normalization, profile validation, password change, and dyn
   assert.ok(badProfile.errors.platformFeePercent);
 
   const badPassword = validateAdminPasswordChange({
-    currentPasscode: 'wrong',
-    expectedPasscode: ADMIN_DEMO_PASSCODE,
+    currentPasscode: '12',
     newPasscode: '123',
     confirmPasscode: '456',
   });
@@ -285,28 +283,20 @@ test('admin settings normalization, profile validation, password change, and dyn
   assert.ok(badPassword.errors.newPasscode);
   assert.ok(badPassword.errors.confirmPasscode);
 
+  const samePassword = validateAdminPasswordChange({
+    currentPasscode: 'Salama#2026',
+    newPasscode: 'Salama#2026',
+    confirmPasscode: 'Salama#2026',
+  });
+  assert.equal(samePassword.valid, false);
+  assert.ok(samePassword.errors.newPasscode);
+
   const goodPassword = validateAdminPasswordChange({
-    currentPasscode: ADMIN_DEMO_PASSCODE,
-    expectedPasscode: ADMIN_DEMO_PASSCODE,
+    currentPasscode: 'OldSecret#2025',
     newPasscode: 'Salama#2026',
     confirmPasscode: 'Salama#2026',
   });
   assert.equal(goodPassword.valid, true);
-
-  assert.equal(
-    authenticateAdmin('pro@ibnstore.store', 'Salama#2026', {
-      email: 'pro@ibnstore.store',
-      passcode: 'Salama#2026',
-    }).valid,
-    true
-  );
-  assert.equal(
-    authenticateAdmin('pro@ibnstore.store', ADMIN_DEMO_PASSCODE, {
-      email: 'pro@ibnstore.store',
-      passcode: 'Salama#2026',
-    }).valid,
-    false
-  );
 });
 
 test('filterCreatorRequests, computeSellerBusinessMetrics, and validateAdminSellerForm work accurately', () => {

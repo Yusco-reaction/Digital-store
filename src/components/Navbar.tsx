@@ -615,7 +615,7 @@ export function Navbar() {
             type="button"
             onClick={() => navigate('/store')}
             className={`min-h-[44px] flex flex-col items-center justify-center rounded-xl px-1 text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
-              pathname === '/store'
+              pathname === '/' || pathname === '/store'
                 ? 'bg-[#7A1424] text-white'
                 : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}

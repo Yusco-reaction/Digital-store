@@ -1,0 +1,57 @@
+services:
+  - type: web
+    name: ibn-store-user
+    runtime: static
+    buildCommand: npm ci && npm run build:user
+    staticPublishPath: dist-user
+    pullRequestPreviewsEnabled: false
+    headers:
+      - path: /*
+        name: X-Frame-Options
+        value: SAMEORIGIN
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: VITE_SUPABASE_URL
+        value: https://ueknctulphuprokpmlla.supabase.co
+      - key: VITE_SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: VITE_USER_PORTAL_URL
+        value: https://ibn-store-user.onrender.com
+      - key: VITE_ADMIN_PORTAL_URL
+        value: https://ibn-store-admin.onrender.com
+
+  - type: web
+    name: ibn-store-admin
+    runtime: static
+    buildCommand: npm ci && npm run build:admin
+    staticPublishPath: dist-admin
+    pullRequestPreviewsEnabled: false
+    headers:
+      - path: /*
+        name: X-Frame-Options
+        value: SAMEORIGIN
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: X-Robots-Tag
+        value: noindex, nofollow
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: VITE_SUPABASE_URL
+        value: https://ueknctulphuprokpmlla.supabase.co
+      - key: VITE_SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: VITE_USER_PORTAL_URL
+        value: https://ibn-store-user.onrender.com
+      - key: VITE_ADMIN_PORTAL_URL
+        value: https://ibn-store-admin.onrender.com

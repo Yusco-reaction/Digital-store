@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
   INITIAL_CREATOR_REQUESTS,
   INITIAL_CREATORS,
@@ -6,6 +6,42 @@ import {
   INITIAL_POSTS,
   INITIAL_PRODUCTS,
 } from '../data/marketplaceData';
+import { isSupabaseConfigured, supabase, supabaseConfigError } from '../lib/supabase';
+import {
+  adminUpdateOrderPayoutRpc,
+  checkIsCurrentUserAdmin,
+  createCheckoutOrderRpc,
+  createSignedProductFileUrl,
+  deleteCommentRow,
+  deleteCreatorRequestRow,
+  deleteCreatorRow,
+  deletePostRow,
+  deleteProductRow,
+  fetchAdminSnapshot,
+  fetchAuthenticatedUserData,
+  fetchMarketplacePublicSnapshot,
+  incrementProductViewsRpc,
+  insertCommentRow,
+  insertDirectMessageRow,
+  markThreadReadRows,
+  replaceCarouselSlidesRows,
+  reviewCreatorRequestRpc,
+  saveSiteSettingsRow,
+  submitCreatorRequestRow,
+  subscribeToMarketplaceChanges,
+  toggleCommentLikeRpc,
+  toggleFollowCreatorRpc,
+  toggleWishlistRow,
+  unlockFreeProductRpc,
+  updateCommentRow,
+  updateCreatorStatusRow,
+  updateProductStatusRow,
+  updateProductTrendingRankRow,
+  upsertCreatorRow,
+  upsertPostRow,
+  upsertProductRow,
+  upsertProfileRow,
+} from '../services/supabaseData';
 import type {
   AdminOrder,
   AdminSession,
@@ -14,6 +50,7 @@ import type {
   Creator,
   CreatorRequest,
   CreatorRequestStatus,
+  DeliveredFile,
   DirectMessage,
   ListingStatus,
   MarketplacePost,
@@ -24,26 +61,25 @@ import type {
   SiteContentConfig,
   UserSession,
 } from '../types/marketplace';
+import { deriveUserHandle, getCreatorRequestStatusForUser } from '../utils/account';
 import {
-  deriveUserHandle,
-  getCreatorRequestStatusForUser,
-} from '../utils/account';
-import {
-  ADMIN_DEMO_EMAIL,
-  ADMIN_DISPLAY_NAME,
-  authenticateAdmin,
   buildDefaultCarouselSlides,
-  calculatePlatformFee,
   DEFAULT_ADMIN_SETTINGS,
   getEffectiveProductStatus,
   getEffectiveSellerStatus,
-  mergeCreatorsWithOverrides,
-  mergePostsWithOverrides,
-  mergeProductsWithOverrides,
   moveCarouselSlide,
   normalizeAdminSettings,
+  PRIMARY_ADMIN_EMAIL,
+  triggerDeliveredFileDownload,
   validateAdminPasswordChange,
+  validateAdminSignInInput,
 } from '../utils/admin';
+import {
+  buildCrossPortalUrl,
+  getEnvPortalConfig,
+  resolvePortalPath,
+  type PortalMode,
+} from '../utils/portal';
 import { DEFAULT_SITE_CONTENT, normalizeSiteContent } from '../utils/siteContent';
 
 interface ToastItem {
@@ -52,143 +88,24 @@ interface ToastItem {
   tone: 'info' | 'success' | 'error';
 }
 
-interface StoredState {
-  theme: 'light' | 'dark';
-  user: UserSession | null;
-  adminSession: AdminSession | null;
-  adminExplicitlySignedOut: boolean;
-  unlockedIds: string[];
-  savedIds: string[];
-  followedHandles: string[];
-  customProducts: Product[];
-  productOverrides: Record<string, Product>;
-  commentsByProduct: Record<string, Product['comments']>;
-  productStatuses: Record<string, ListingStatus>;
-  deletedProductIds: string[];
-  customCreators: Creator[];
-  creatorOverrides: Record<string, Creator>;
-  deletedCreatorHandles: string[];
-  sellerStatuses: Record<string, SellerStatus>;
-  customPosts: MarketplacePost[];
-  postOverrides: Record<string, MarketplacePost>;
-  deletedPostIds: string[];
-  orders: AdminOrder[];
-  creatorRequests: CreatorRequest[];
-  directMessages: DirectMessage[];
-  carouselSlides: CarouselSlide[] | null;
-  siteContent: SiteContentConfig;
-  adminSettings: AdminSettingsConfig;
-}
+const THEME_STORAGE_KEY = 'ibnstore_theme';
 
-const STORAGE_KEY = 'ibnstore_marketplace_state_v1';
-
-const DEFAULT_ADMIN_SESSION: AdminSession = {
-  email: ADMIN_DEMO_EMAIL,
-  name: ADMIN_DISPLAY_NAME,
-  role: 'Super Admin',
-  signedInAt: '2026-11-29T00:00:00.000Z',
-};
-
-const DEFAULT_STORED_STATE: StoredState = {
-  theme: 'light',
-  user: null,
-  adminSession: DEFAULT_ADMIN_SESSION,
-  adminExplicitlySignedOut: false,
-  unlockedIds: [],
-  savedIds: [],
-  followedHandles: [],
-  customProducts: [],
-  productOverrides: {},
-  commentsByProduct: {},
-  productStatuses: {},
-  deletedProductIds: [],
-  customCreators: [],
-  creatorOverrides: {},
-  deletedCreatorHandles: [],
-  sellerStatuses: {},
-  customPosts: [],
-  postOverrides: {},
-  deletedPostIds: [],
-  orders: INITIAL_ORDERS,
-  creatorRequests: INITIAL_CREATOR_REQUESTS,
-  directMessages: [],
-  carouselSlides: null,
-  siteContent: DEFAULT_SITE_CONTENT,
-  adminSettings: DEFAULT_ADMIN_SETTINGS,
-};
-
-function loadStoredState(): StoredState {
-  if (typeof window === 'undefined') {
-    return DEFAULT_STORED_STATE;
-  }
+function loadThemePreference(): 'light' | 'dark' {
+  if (typeof window === 'undefined') return 'light';
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return DEFAULT_STORED_STATE;
-    const parsed = JSON.parse(raw) as Partial<StoredState>;
-    const adminSettings = normalizeAdminSettings(parsed.adminSettings);
-    const explicitlySignedOut =
-      Boolean(parsed.adminExplicitlySignedOut) || adminSettings.requireSignInOnVisit;
-    const fallbackSession: AdminSession = {
-      email: adminSettings.email,
-      name: adminSettings.displayName,
-      role: 'Super Admin',
-      signedInAt: parsed.adminSession?.signedInAt ?? DEFAULT_ADMIN_SESSION.signedInAt,
-    };
-    return {
-      ...DEFAULT_STORED_STATE,
-      ...parsed,
-      adminSettings,
-      adminExplicitlySignedOut: Boolean(parsed.adminExplicitlySignedOut),
-      adminSession: explicitlySignedOut
-        ? null
-        : {
-            ...fallbackSession,
-            ...(parsed.adminSession ?? {}),
-            name: adminSettings.displayName,
-            email: adminSettings.email,
-          },
-      unlockedIds: Array.isArray(parsed.unlockedIds) ? parsed.unlockedIds : [],
-      savedIds: Array.isArray(parsed.savedIds) ? parsed.savedIds : [],
-      followedHandles: Array.isArray(parsed.followedHandles)
-        ? parsed.followedHandles.map((h) => (h === 'vinei' ? 'ibnrashidy' : h))
-        : [],
-      customProducts: Array.isArray(parsed.customProducts)
-        ? parsed.customProducts.map((p) =>
-            p.creatorHandle === 'vinei' ? { ...p, creatorHandle: 'ibnrashidy' } : p
-          )
-        : [],
-      productOverrides: parsed.productOverrides ?? {},
-      commentsByProduct: parsed.commentsByProduct ?? {},
-      productStatuses: parsed.productStatuses ?? {},
-      deletedProductIds: Array.isArray(parsed.deletedProductIds) ? parsed.deletedProductIds : [],
-      customCreators: Array.isArray(parsed.customCreators) ? parsed.customCreators : [],
-      creatorOverrides: parsed.creatorOverrides ?? {},
-      deletedCreatorHandles: Array.isArray(parsed.deletedCreatorHandles)
-        ? parsed.deletedCreatorHandles.filter((h) => h !== 'vinei')
-        : [],
-      sellerStatuses: parsed.sellerStatuses ?? {},
-      customPosts: Array.isArray(parsed.customPosts) ? parsed.customPosts : [],
-      postOverrides: parsed.postOverrides ?? {},
-      deletedPostIds: Array.isArray(parsed.deletedPostIds) ? parsed.deletedPostIds : [],
-      orders:
-        Array.isArray(parsed.orders) && parsed.orders.length > 0
-          ? parsed.orders.map((o) =>
-              o.creatorHandle === 'vinei' ? { ...o, creatorHandle: 'ibnrashidy' } : o
-            )
-          : INITIAL_ORDERS,
-      creatorRequests: Array.isArray(parsed.creatorRequests)
-        ? parsed.creatorRequests
-        : INITIAL_CREATOR_REQUESTS,
-      directMessages: Array.isArray(parsed.directMessages) ? parsed.directMessages : [],
-      carouselSlides: Array.isArray(parsed.carouselSlides) ? parsed.carouselSlides : null,
-      siteContent: normalizeSiteContent(parsed.siteContent),
-    };
+    return window.localStorage.getItem(THEME_STORAGE_KEY) === 'dark' ? 'dark' : 'light';
   } catch {
-    return DEFAULT_STORED_STATE;
+    return 'light';
   }
 }
 
 interface MarketplaceContextValue {
+  portalMode: PortalMode;
+  navigateToPortal: (targetPortal: 'user' | 'admin', path?: string) => void;
+  supabaseConfigured: boolean;
+  supabaseConfigError: string | null;
+  isLoadingMarketplace: boolean;
+  refreshMarketplaceData: () => Promise<void>;
   currentPath: string;
   navigate: (to: string) => void;
   searchQuery: string;
@@ -196,11 +113,18 @@ interface MarketplaceContextValue {
   theme: 'light' | 'dark';
   toggleTheme: () => void;
   user: UserSession | null;
-  signIn: (email: string, name?: string) => void;
-  signOut: () => void;
+  signIn: (email: string, password: string) => Promise<{ valid: boolean; error?: string }>;
+  signUp: (input: {
+    name: string;
+    email: string;
+    password: string;
+  }) => Promise<{ valid: boolean; needsConfirmation?: boolean; error?: string }>;
+  signInWithGoogle: () => Promise<{ valid: boolean; error?: string }>;
+  sendPasswordReset: (email: string) => Promise<{ valid: boolean; error?: string }>;
+  signOut: () => Promise<void>;
   adminSession: AdminSession | null;
-  adminSignIn: (email: string, passcode: string) => { valid: boolean; error?: string };
-  adminSignOut: () => void;
+  adminSignIn: (email: string, password: string) => Promise<{ valid: boolean; error?: string }>;
+  adminSignOut: () => Promise<void>;
   creators: Creator[];
   creatorsByHandle: Record<string, Creator>;
   allProducts: Product[];
@@ -213,8 +137,14 @@ interface MarketplaceContextValue {
   productStatuses: Record<string, ListingStatus>;
   sellerStatuses: Record<string, SellerStatus>;
   orders: AdminOrder[];
-  unlockProduct: (productId: string) => void;
-  recordOrder: (params: { product: Product; provider: MobileMoneyProvider; phone: string }) => void;
+  unlockProduct: (productId: string) => Promise<void>;
+  recordOrder: (params: {
+    product: Product;
+    provider: MobileMoneyProvider;
+    phone: string;
+  }) => Promise<AdminOrder | null>;
+  downloadProductFile: (product: Product, file: DeliveredFile) => Promise<void>;
+  incrementProductView: (productId: string) => void;
   toggleSaveProduct: (productId: string) => void;
   toggleFollowCreator: (handle: string) => void;
   addComment: (productId: string, body: string, parentCommentId?: string) => void;
@@ -270,8 +200,8 @@ interface MarketplaceContextValue {
     preferredNetwork?: MobileMoneyProvider;
     notifyOrders?: boolean;
     notifyAdminReplies?: boolean;
-    passwordUpdated?: boolean;
-  }) => void;
+    newPassword?: string;
+  }) => Promise<{ valid: boolean; error?: string }>;
   directMessages: DirectMessage[];
   sendDirectMessage: (
     body: string,
@@ -295,24 +225,30 @@ interface MarketplaceContextValue {
   submitContactMessage: (input: { name: string; email: string; message: string }) => void;
   adminSettings: AdminSettingsConfig;
   updateAdminSettings: (
-    updates: Partial<Omit<AdminSettingsConfig, 'passcode' | 'passwordUpdatedAt'>>,
+    updates: Partial<Omit<AdminSettingsConfig, 'passwordUpdatedAt'>>,
     toastMessage?: string
   ) => void;
   changeAdminPassword: (input: {
     currentPasscode: string;
     newPasscode: string;
     confirmPasscode: string;
-  }) => {
+  }) => Promise<{
     valid: boolean;
     errors: { currentPasscode?: string; newPasscode?: string; confirmPasscode?: string };
-  };
+  }>;
   resetAdminPreferences: () => void;
 }
 
 const MarketplaceContext = createContext<MarketplaceContextValue | null>(null);
 
-export function MarketplaceProvider({ children }: { children: React.ReactNode }) {
-  const [stored, setStored] = useState<StoredState>(() => loadStoredState());
+export function MarketplaceProvider({
+  children,
+  portalMode = 'combined',
+}: {
+  children: React.ReactNode;
+  portalMode?: PortalMode;
+}) {
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => loadThemePreference());
   const [currentPath, setCurrentPath] = useState<string>(() => {
     if (typeof window === 'undefined') return '/';
     return `${window.location.pathname}${window.location.search}`;
@@ -321,38 +257,66 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     if (typeof window === 'undefined') return '';
     return new URLSearchParams(window.location.search).get('q') ?? '';
   });
+
+  const [isLoadingMarketplace, setIsLoadingMarketplace] = useState<boolean>(isSupabaseConfigured);
+  const [user, setUser] = useState<UserSession | null>(null);
+  const [adminSession, setAdminSession] = useState<AdminSession | null>(null);
+
+  const [creatorsState, setCreatorsState] = useState<Creator[]>(() =>
+    isSupabaseConfigured ? [] : INITIAL_CREATORS
+  );
+  const [productsState, setProductsState] = useState<Product[]>(() =>
+    isSupabaseConfigured ? [] : INITIAL_PRODUCTS
+  );
+  const [postsState, setPostsState] = useState<MarketplacePost[]>(() =>
+    isSupabaseConfigured ? [] : INITIAL_POSTS
+  );
+  const [orders, setOrders] = useState<AdminOrder[]>(() =>
+    isSupabaseConfigured ? [] : INITIAL_ORDERS
+  );
+  const [creatorRequests, setCreatorRequests] = useState<CreatorRequest[]>(() =>
+    isSupabaseConfigured ? [] : INITIAL_CREATOR_REQUESTS
+  );
+  const [directMessages, setDirectMessages] = useState<DirectMessage[]>([]);
+  const [storedCarouselSlides, setStoredCarouselSlides] = useState<CarouselSlide[] | null>(null);
+  const [siteContent, setSiteContent] = useState<SiteContentConfig>(DEFAULT_SITE_CONTENT);
+  const [adminSettings, setAdminSettings] = useState<AdminSettingsConfig>(DEFAULT_ADMIN_SETTINGS);
+
+  const [unlockedIds, setUnlockedIds] = useState<string[]>([]);
+  const [savedIds, setSavedIds] = useState<string[]>([]);
+  const [followedHandles, setFollowedHandles] = useState<string[]>([]);
+
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [adminChatOpen, setAdminChatOpen] = useState(false);
 
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [stored]);
-
-  useEffect(() => {
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === STORAGE_KEY) {
-        setStored(loadStoredState());
-      }
-    };
-    window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
+  const notify = useCallback((message: string, tone: ToastItem['tone'] = 'info') => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setToasts((prev) => [...prev, { id, message, tone }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3400);
   }, []);
+
+  const dismissToast = (id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  };
 
   useEffect(() => {
     const root = document.documentElement;
-    if (stored.theme === 'dark') {
+    if (theme === 'dark') {
       root.classList.add('dark');
       root.classList.remove('light');
     } else {
       root.classList.remove('dark');
       root.classList.add('light');
     }
-  }, [stored.theme]);
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // Ignore storage preference errors
+    }
+  }, [theme]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -362,407 +326,572 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
+  const refreshMarketplaceData = useCallback(async () => {
+    if (!isSupabaseConfigured || !supabase) {
+      setIsLoadingMarketplace(false);
+      return;
+    }
+
+    try {
+      const publicData = await fetchMarketplacePublicSnapshot();
+      if (publicData) {
+        setCreatorsState(publicData.creators);
+        setProductsState(publicData.products);
+        setPostsState(publicData.posts);
+        setStoredCarouselSlides(
+          publicData.carouselSlides.length > 0 ? publicData.carouselSlides : null
+        );
+        setSiteContent(publicData.siteContent);
+        setAdminSettings(publicData.adminSettings);
+      }
+
+      const { data: sessionData } = await supabase.auth.getSession();
+      const authUser = sessionData.session?.user;
+
+      if (authUser) {
+        const [privateData, adminCheck] = await Promise.all([
+          fetchAuthenticatedUserData(authUser.id),
+          checkIsCurrentUserAdmin(),
+        ]);
+
+        if (privateData) {
+          const fallbackName =
+            String(authUser.user_metadata?.full_name || authUser.user_metadata?.name || '')
+              .trim() ||
+            (authUser.email?.split('@')[0] ?? 'User');
+          setUser(
+            privateData.profile ?? {
+              id: authUser.id,
+              email: authUser.email ?? '',
+              name: fallbackName,
+              isSeller: false,
+            }
+          );
+          setUnlockedIds(privateData.unlockedIds);
+          setSavedIds(privateData.savedIds);
+          setFollowedHandles(privateData.followedHandles);
+          setCreatorRequests(privateData.creatorRequests);
+          setDirectMessages(privateData.directMessages);
+          setOrders(privateData.orders);
+        }
+
+        if (adminCheck.isAdmin) {
+          const adminSnap = await fetchAdminSnapshot();
+          if (adminSnap) {
+            setOrders(adminSnap.orders);
+            setCreatorRequests(adminSnap.creatorRequests);
+            setDirectMessages(adminSnap.directMessages);
+          }
+          setAdminSession({
+            userId: authUser.id,
+            email: authUser.email ?? PRIMARY_ADMIN_EMAIL,
+            name: adminCheck.displayName ?? publicData?.adminSettings.displayName ?? 'Ibn rashidy',
+            role: 'Super Admin',
+            signedInAt: authUser.last_sign_in_at ?? new Date().toISOString(),
+          });
+        } else {
+          setAdminSession(null);
+        }
+      } else {
+        setUser(null);
+        setAdminSession(null);
+        setUnlockedIds([]);
+        setSavedIds([]);
+        setFollowedHandles([]);
+        setCreatorRequests([]);
+        setDirectMessages([]);
+        setOrders([]);
+      }
+    } catch (err) {
+      console.error('Supabase sync error:', err);
+    } finally {
+      setIsLoadingMarketplace(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) {
+      setIsLoadingMarketplace(false);
+      return;
+    }
+
+    void refreshMarketplaceData();
+
+    const { data: authSub } = supabase.auth.onAuthStateChange(() => {
+      void refreshMarketplaceData();
+    });
+
+    const unsubscribeRealtime = subscribeToMarketplaceChanges(() => {
+      void refreshMarketplaceData();
+    });
+
+    return () => {
+      authSub.subscription.unsubscribe();
+      unsubscribeRealtime();
+    };
+  }, [refreshMarketplaceData]);
+
   const navigate = (to: string) => {
-    if (to === currentPath) {
+    const resolvedTo = resolvePortalPath(to, portalMode);
+    if (resolvedTo === currentPath) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
-    window.history.pushState({}, '', to);
-    setCurrentPath(to);
+    window.history.pushState({}, '', resolvedTo);
+    setCurrentPath(resolvedTo);
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   };
 
-  const notify = (message: string, tone: ToastItem['tone'] = 'info') => {
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    setToasts((prev) => [...prev, { id, message, tone }]);
-    window.setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3400);
-  };
-
-  const dismissToast = (id: string) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
+  const navigateToPortal = (targetPortal: 'user' | 'admin', path = '/') => {
+    const resolved = buildCrossPortalUrl(targetPortal, path, portalMode, getEnvPortalConfig());
+    if (resolved.external) {
+      window.location.assign(resolved.url);
+    } else {
+      navigate(resolved.url);
+    }
   };
 
   const toggleTheme = () => {
-    setStored((prev) => ({
-      ...prev,
-      theme: prev.theme === 'light' ? 'dark' : 'light',
-    }));
+    setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
   };
 
-  const signIn = (email: string, name?: string) => {
-    const cleanEmail = email.trim();
-    const displayName =
-      name && name.trim().length > 0
-        ? name.trim()
-        : cleanEmail.split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-    const handle = deriveUserHandle(cleanEmail);
-    setStored((prev) => {
-      const existingApproved =
-        prev.sellerStatuses[handle] === 'approved' ||
-        INITIAL_CREATORS.some((c) => c.handle === handle && c.initialStatus !== 'pending');
-      const existingReqApproved = prev.creatorRequests.some(
-        (r) => r.userEmail.toLowerCase() === cleanEmail.toLowerCase() && r.status === 'approved'
+  const requireSupabaseForWrite = (): boolean => {
+    if (!isSupabaseConfigured || !supabase) {
+      notify(
+        supabaseConfigError ||
+          'Connect Supabase environment variables to persist marketplace actions.',
+        'error'
       );
-      const isExistingUser = prev.user?.email.toLowerCase() === cleanEmail.toLowerCase();
-      return {
-        ...prev,
-        user: {
-          ...(isExistingUser ? prev.user : {}),
-          id: `usr-${cleanEmail.toLowerCase()}`,
-          name: displayName,
-          email: cleanEmail,
-          isSeller: existingApproved || existingReqApproved,
-          preferredNetwork: isExistingUser ? prev.user?.preferredNetwork : 'M-Pesa',
-          notifyOrders: isExistingUser ? prev.user?.notifyOrders : true,
-          notifyAdminReplies: isExistingUser ? prev.user?.notifyAdminReplies : true,
-        },
-      };
-    });
-    notify(`Signed in as ${displayName}`, 'success');
-  };
-
-  const signOut = () => {
-    setAccountModalOpen(false);
-    setAdminChatOpen(false);
-    setStored((prev) => ({ ...prev, user: null }));
-    notify('Signed out', 'info');
-  };
-
-  const adminSignIn = (email: string, passcode: string) => {
-    const result = authenticateAdmin(email, passcode, {
-      email: stored.adminSettings.email,
-      passcode: stored.adminSettings.passcode,
-    });
-    if (!result.valid) {
-      return result;
+      return false;
     }
-    setStored((prev) => ({
-      ...prev,
-      adminExplicitlySignedOut: false,
-      adminSession: {
-        email: prev.adminSettings.email,
-        name: prev.adminSettings.displayName,
-        role: 'Super Admin',
-        signedInAt: new Date().toISOString(),
-      },
-    }));
-    notify(`Signed in to Ibnstore Admin Portal (${stored.adminSettings.displayName})`, 'success');
+    return true;
+  };
+
+  const signIn = async (email: string, password: string) => {
+    if (!isSupabaseConfigured || !supabase) {
+      return {
+        valid: false,
+        error:
+          supabaseConfigError ||
+          'Supabase environment variables are not configured in this environment.',
+      };
+    }
+
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password,
+    });
+
+    if (error || !data.user) {
+      return {
+        valid: false,
+        error: error?.message || 'Invalid email or password.',
+      };
+    }
+
+    await refreshMarketplaceData();
+    const displayName =
+      String(data.user.user_metadata?.full_name || data.user.user_metadata?.name || '').trim() ||
+      data.user.email?.split('@')[0] ||
+      'Account';
+    notify(`Signed in as ${displayName}`, 'success');
     return { valid: true };
   };
 
-  const adminSignOut = () => {
-    setStored((prev) => ({ ...prev, adminExplicitlySignedOut: true, adminSession: null }));
+  const signUp = async (input: { name: string; email: string; password: string }) => {
+    if (!isSupabaseConfigured || !supabase) {
+      return {
+        valid: false,
+        error:
+          supabaseConfigError ||
+          'Supabase environment variables are not configured in this environment.',
+      };
+    }
+
+    const cleanName = input.name.trim();
+    const cleanEmail = input.email.trim();
+    const { data, error } = await supabase.auth.signUp({
+      email: cleanEmail,
+      password: input.password,
+      options: {
+        data: {
+          full_name: cleanName,
+          name: cleanName,
+        },
+        emailRedirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
+      },
+    });
+
+    if (error) {
+      return { valid: false, error: error.message };
+    }
+
+    if (data.session) {
+      await refreshMarketplaceData();
+      notify(`Welcome to Ibnstore, ${cleanName}!`, 'success');
+      return { valid: true, needsConfirmation: false };
+    }
+
+    notify('Confirmation link sent to your email. Confirm to complete sign up.', 'info');
+    return { valid: true, needsConfirmation: true };
+  };
+
+  const signInWithGoogle = async () => {
+    if (!isSupabaseConfigured || !supabase) {
+      return {
+        valid: false,
+        error:
+          supabaseConfigError ||
+          'Supabase environment variables are not configured in this environment.',
+      };
+    }
+
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo:
+          typeof window !== 'undefined' ? `${window.location.origin}/profile` : undefined,
+      },
+    });
+
+    if (error) {
+      return { valid: false, error: error.message };
+    }
+    return { valid: true };
+  };
+
+  const sendPasswordReset = async (email: string) => {
+    if (!isSupabaseConfigured || !supabase) {
+      return {
+        valid: false,
+        error:
+          supabaseConfigError ||
+          'Supabase environment variables are not configured in this environment.',
+      };
+    }
+
+    const cleanEmail = email.trim();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      return { valid: false, error: 'Enter your account email first to reset password.' };
+    }
+
+    const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+      redirectTo: typeof window !== 'undefined' ? `${window.location.origin}/auth` : undefined,
+    });
+
+    if (error) {
+      return { valid: false, error: error.message };
+    }
+    notify('Password reset instructions sent if the account exists.', 'info');
+    return { valid: true };
+  };
+
+  const signOut = async () => {
+    setAccountModalOpen(false);
+    setAdminChatOpen(false);
+    if (supabase) {
+      await supabase.auth.signOut();
+    }
+    setUser(null);
+    setAdminSession(null);
+    setUnlockedIds([]);
+    setSavedIds([]);
+    setFollowedHandles([]);
+    notify('Signed out', 'info');
+  };
+
+  const adminSignIn = async (email: string, password: string) => {
+    const check = validateAdminSignInInput(email, password);
+    if (!check.valid) {
+      return check;
+    }
+    if (!isSupabaseConfigured || !supabase) {
+      return {
+        valid: false,
+        error:
+          supabaseConfigError ||
+          'Configure VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY to sign in to Admin.',
+      };
+    }
+
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: email.trim().toLowerCase(),
+      password,
+    });
+
+    if (error || !data.user) {
+      return {
+        valid: false,
+        error: error?.message || 'Invalid administrator email or password.',
+      };
+    }
+
+    const adminCheck = await checkIsCurrentUserAdmin();
+    if (!adminCheck.isAdmin) {
+      await supabase.auth.signOut();
+      return {
+        valid: false,
+        error:
+          'Access denied: this account does not hold verified Super Admin privileges in Supabase.',
+      };
+    }
+
+    await refreshMarketplaceData();
+    notify(
+      `Signed in to Ibnstore Admin Portal (${adminCheck.displayName ?? adminSettings.displayName})`,
+      'success'
+    );
+    return { valid: true };
+  };
+
+  const adminSignOut = async () => {
+    if (supabase) {
+      await supabase.auth.signOut();
+    }
+    setAdminSession(null);
+    setUser(null);
     notify('Signed out of Admin Portal', 'info');
   };
 
-  const unlockProduct = (productId: string) => {
-    setStored((prev) => {
-      if (prev.unlockedIds.includes(productId)) return prev;
-      return {
-        ...prev,
-        unlockedIds: [productId, ...prev.unlockedIds],
-      };
-    });
-  };
+  const productStatuses = useMemo(
+    () =>
+      Object.fromEntries(
+        productsState.map((p) => [p.id, p.initialStatus ?? 'active'])
+      ) as Record<string, ListingStatus>,
+    [productsState]
+  );
 
-  const recordOrder = (params: {
-    product: Product;
-    provider: MobileMoneyProvider;
-    phone: string;
-  }) => {
-    const grossTzs = params.product.negotiable ? 5000 : params.product.priceTzs ?? 0;
-    const feeRate = Math.min(0.35, Math.max(0, stored.adminSettings.platformFeePercent / 100));
-    const { feeTzs, netPayoutTzs } = calculatePlatformFee(grossTzs, feeRate);
-    const now = new Date();
-    const createdAt = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
-      now.getDate()
-    ).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(
-      now.getMinutes()
-    ).padStart(2, '0')}`;
-    const newOrder: AdminOrder = {
-      id: `ord-${Date.now()}`,
-      receiptCode: `DS-${Math.floor(100000 + Math.random() * 900000)}`,
-      productId: params.product.id,
-      productTitle: params.product.title,
-      creatorHandle: params.product.creatorHandle,
-      buyerPhone: params.phone,
-      provider: params.provider,
-      grossTzs,
-      feeTzs,
-      netPayoutTzs,
-      payoutStatus: 'pending',
-      createdAt,
-    };
-    setStored((prev) => ({
-      ...prev,
-      orders: [newOrder, ...prev.orders],
-    }));
-  };
+  const sellerStatuses = useMemo(
+    () =>
+      Object.fromEntries(
+        creatorsState.map((c) => [c.handle, c.initialStatus ?? 'approved'])
+      ) as Record<string, SellerStatus>,
+    [creatorsState]
+  );
 
-  const toggleSaveProduct = (productId: string) => {
-    setStored((prev) => {
-      const exists = prev.savedIds.includes(productId);
-      const next = exists
-        ? prev.savedIds.filter((id) => id !== productId)
-        : [productId, ...prev.savedIds];
-      notify(exists ? 'Removed from your wishlist' : 'Added to your wishlist', 'info');
-      return { ...prev, savedIds: next };
-    });
-  };
-
-  const toggleFollowCreator = (handle: string) => {
-    if (!stored.user) {
-      notify('Sign in first to follow creators.', 'error');
-      return;
-    }
-    setStored((prev) => {
-      const exists = prev.followedHandles.includes(handle);
-      const next = exists
-        ? prev.followedHandles.filter((h) => h !== handle)
-        : [...prev.followedHandles, handle];
-      const creatorName = creatorsByHandle[handle]?.name ?? handle;
-      notify(exists ? `Unfollowed ${creatorName}` : `Following ${creatorName}`, 'success');
-      return { ...prev, followedHandles: next };
-    });
-  };
-
-  const creators = useMemo(() => {
-    const mergedBase = mergeCreatorsWithOverrides({
-      baseCreators: INITIAL_CREATORS,
-      customCreators: stored.customCreators,
-      creatorOverrides: stored.creatorOverrides,
-      deletedCreatorHandles: stored.deletedCreatorHandles,
-    });
-
-    if (!stored.user) return mergedBase;
-    const handle = deriveUserHandle(stored.user.email);
-    const reqStatus = getCreatorRequestStatusForUser(
-      stored.user,
-      stored.creatorRequests,
-      stored.sellerStatuses
-    );
-    if (
-      reqStatus === 'none' ||
-      mergedBase.some((c) => c.handle === handle) ||
-      stored.deletedCreatorHandles.includes(handle)
-    ) {
-      return mergedBase;
-    }
-    const userCreator: Creator = {
-      handle,
-      name: stored.user.name,
-      tagline: 'Digital Creator on Ibnstore',
-      bio:
-        stored.user.bio ||
-        'Independent East African creator sharing digital downloads, guides, and services.',
-      initials: stored.user.name.slice(0, 2).toUpperCase(),
-      accentColor: '#7A1424',
-      verified: reqStatus === 'approved',
-      followersCount: 0,
-      initialStatus: reqStatus === 'approved' ? 'approved' : 'pending',
-    };
-    return [...mergedBase, userCreator];
-  }, [
-    stored.user,
-    stored.customCreators,
-    stored.creatorOverrides,
-    stored.deletedCreatorHandles,
-    stored.creatorRequests,
-    stored.sellerStatuses,
-  ]);
-
+  const creators = creatorsState;
   const creatorsByHandle = useMemo(
     () => Object.fromEntries(creators.map((c) => [c.handle, c])),
     [creators]
   );
 
-  const allProducts = useMemo(
+  const allProducts = productsState;
+  const products = useMemo(
     () =>
-      mergeProductsWithOverrides({
-        baseProducts: INITIAL_PRODUCTS,
-        customProducts: stored.customProducts,
-        productOverrides: stored.productOverrides,
-        deletedProductIds: stored.deletedProductIds,
-        commentsByProduct: stored.commentsByProduct,
+      allProducts.filter((p) => {
+        const status = getEffectiveProductStatus(p, productStatuses);
+        if (status !== 'active') return false;
+        const creator = creatorsByHandle[p.creatorHandle];
+        if (creator && getEffectiveSellerStatus(creator, sellerStatuses) === 'suspended') {
+          return false;
+        }
+        return true;
       }),
-    [stored.customProducts, stored.productOverrides, stored.deletedProductIds, stored.commentsByProduct]
+    [allProducts, productStatuses, sellerStatuses, creatorsByHandle]
   );
 
-  const products = useMemo(() => {
-    return allProducts.filter((p) => {
-      const status = getEffectiveProductStatus(p, stored.productStatuses);
-      if (status !== 'active') return false;
-      const creator = creatorsByHandle[p.creatorHandle];
-      if (creator) {
-        const sellerStatus = getEffectiveSellerStatus(creator, stored.sellerStatuses);
-        if (sellerStatus === 'suspended') return false;
-      }
-      return true;
-    });
-  }, [allProducts, stored.productStatuses, stored.sellerStatuses, creatorsByHandle]);
-
-  const allPosts = useMemo(
-    () =>
-      mergePostsWithOverrides({
-        basePosts: INITIAL_POSTS,
-        customPosts: stored.customPosts,
-        postOverrides: stored.postOverrides,
-        deletedPostIds: stored.deletedPostIds,
-      }),
-    [stored.customPosts, stored.postOverrides, stored.deletedPostIds]
-  );
-
+  const allPosts = postsState;
   const posts = useMemo(
     () => allPosts.filter((p) => p.status === 'published'),
     [allPosts]
   );
 
   const carouselSlides = useMemo(() => {
-    if (stored.carouselSlides !== null) {
-      return stored.carouselSlides;
+    if (storedCarouselSlides && storedCarouselSlides.length > 0) {
+      return storedCarouselSlides;
     }
     return buildDefaultCarouselSlides(products, creatorsByHandle, 6);
-  }, [stored.carouselSlides, products, creatorsByHandle]);
+  }, [storedCarouselSlides, products, creatorsByHandle]);
 
-  const hasCustomCarousel = stored.carouselSlides !== null;
+  const hasCustomCarousel = Boolean(storedCarouselSlides && storedCarouselSlides.length > 0);
+
+  const unlockProduct = async (productId: string) => {
+    if (!requireSupabaseForWrite()) return;
+    if (!user) {
+      notify('Please sign in to unlock free content.', 'error');
+      return;
+    }
+    try {
+      await unlockFreeProductRpc(productId);
+      setUnlockedIds((prev) => (prev.includes(productId) ? prev : [productId, ...prev]));
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Unable to unlock product.', 'error');
+    }
+  };
+
+  const recordOrder = async (params: {
+    product: Product;
+    provider: MobileMoneyProvider;
+    phone: string;
+  }): Promise<AdminOrder | null> => {
+    if (!requireSupabaseForWrite()) return null;
+    try {
+      const order = await createCheckoutOrderRpc({
+        productId: params.product.id,
+        provider: params.provider,
+        buyerPhone: params.phone,
+      });
+      if (order) {
+        setOrders((prev) => [order, ...prev]);
+        setUnlockedIds((prev) =>
+          prev.includes(params.product.id) ? prev : [params.product.id, ...prev]
+        );
+      }
+      return order;
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Checkout order failed.', 'error');
+      return null;
+    }
+  };
+
+  const downloadProductFile = async (product: Product, file: DeliveredFile) => {
+    try {
+      let signedUrl: string | undefined;
+      if (file.storageBucket && file.storagePath && isSupabaseConfigured) {
+        const resolved = await createSignedProductFileUrl(file.storageBucket, file.storagePath);
+        if (resolved) signedUrl = resolved;
+      }
+      triggerDeliveredFileDownload(file, product.title, signedUrl);
+      notify(`Downloading ${file.name} (${file.size})`, 'success');
+    } catch (err) {
+      notify(
+        err instanceof Error
+          ? err.message
+          : 'Unable to generate download URL. Sign in and verify purchase access.',
+        'error'
+      );
+    }
+  };
+
+  const incrementProductView = (productId: string) => {
+    if (!isSupabaseConfigured) return;
+    void incrementProductViewsRpc(productId);
+  };
+
+  const toggleSaveProduct = (productId: string) => {
+    const exists = savedIds.includes(productId);
+    const next = exists ? savedIds.filter((id) => id !== productId) : [productId, ...savedIds];
+    setSavedIds(next);
+
+    if (!user || !isSupabaseConfigured) {
+      notify(
+        user
+          ? supabaseConfigError || 'Connect Supabase to save wishlist items.'
+          : 'Sign in to save items to your persistent wishlist.',
+        user ? 'error' : 'info'
+      );
+      if (!user) setSavedIds(savedIds);
+      return;
+    }
+
+    void toggleWishlistRow(user.id, productId, !exists)
+      .then(() => notify(exists ? 'Removed from your wishlist' : 'Added to your wishlist', 'info'))
+      .catch((err) => {
+        setSavedIds(savedIds);
+        notify(err instanceof Error ? err.message : 'Wishlist update failed.', 'error');
+      });
+  };
+
+  const toggleFollowCreator = (handle: string) => {
+    if (!user) {
+      notify('Sign in first to follow creators.', 'error');
+      return;
+    }
+    if (!requireSupabaseForWrite()) return;
+
+    const creatorName = creatorsByHandle[handle]?.name ?? handle;
+    void toggleFollowCreatorRpc(handle)
+      .then((followingNow) => {
+        setFollowedHandles((prev) =>
+          followingNow
+            ? prev.includes(handle)
+              ? prev
+              : [...prev, handle]
+            : prev.filter((h) => h !== handle)
+        );
+        setCreatorsState((prev) =>
+          prev.map((c) =>
+            c.handle === handle
+              ? {
+                  ...c,
+                  followersCount: Math.max(0, c.followersCount + (followingNow ? 1 : -1)),
+                }
+              : c
+          )
+        );
+        notify(
+          followingNow ? `Following ${creatorName}` : `Unfollowed ${creatorName}`,
+          'success'
+        );
+      })
+      .catch((err) => notify(err instanceof Error ? err.message : 'Follow action failed.', 'error'));
+  };
 
   const addComment = (productId: string, body: string, parentCommentId?: string) => {
-    if (!stored.user) {
+    if (!user) {
       notify('Please sign in to post a comment.', 'error');
       return;
     }
+    if (!requireSupabaseForWrite()) return;
     const trimmed = body.trim();
     if (!trimmed) return;
+
     const now = new Date();
     const dateStr = `${now.getMonth() + 1}/${now.getDate()}/${now.getFullYear()}`;
-    const targetProduct = allProducts.find((p) => p.id === productId);
-    const baseComments = targetProduct ? targetProduct.comments : [];
+    const commentId = `${parentCommentId ? 'r' : 'c'}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
-    let updatedComments: Product['comments'];
-    if (parentCommentId) {
-      updatedComments = baseComments.map((c) =>
-        c.id === parentCommentId
-          ? {
-              ...c,
-              replies: [
-                ...c.replies,
-                {
-                  id: `r-${Date.now()}`,
-                  author: stored.user!.name,
-                  date: dateStr,
-                  body: trimmed,
-                  likes: 0,
-                },
-              ],
-            }
-          : c
-      );
-    } else {
-      updatedComments = [
-        {
-          id: `c-${Date.now()}`,
-          author: stored.user.name,
-          date: dateStr,
-          body: trimmed,
-          likes: 0,
-          replies: [],
-        },
-        ...baseComments,
-      ];
-    }
-
-    setStored((prev) => ({
-      ...prev,
-      commentsByProduct: {
-        ...prev.commentsByProduct,
-        [productId]: updatedComments,
-      },
-    }));
-    notify(parentCommentId ? 'Reply posted' : 'Comment posted', 'success');
+    void insertCommentRow({
+      id: commentId,
+      productId,
+      userId: user.id,
+      parentCommentId: parentCommentId ?? null,
+      author: user.name,
+      dateLabel: dateStr,
+      body: trimmed,
+    })
+      .then(() => {
+        void refreshMarketplaceData();
+        notify(parentCommentId ? 'Reply posted' : 'Comment posted', 'success');
+      })
+      .catch((err) => notify(err instanceof Error ? err.message : 'Failed to post comment.', 'error'));
   };
 
-  const toggleCommentLike = (productId: string, commentId: string, replyId?: string) => {
-    const targetProduct = allProducts.find((p) => p.id === productId);
-    if (!targetProduct) return;
-    const updated = targetProduct.comments.map((c) => {
-      if (c.id !== commentId) return c;
-      if (replyId) {
-        return {
-          ...c,
-          replies: c.replies.map((r) => (r.id === replyId ? { ...r, likes: r.likes + 1 } : r)),
-        };
-      }
-      return { ...c, likes: c.likes + 1 };
-    });
-    setStored((prev) => ({
-      ...prev,
-      commentsByProduct: {
-        ...prev.commentsByProduct,
-        [productId]: updated,
-      },
-    }));
+  const toggleCommentLike = (_productId: string, commentId: string, replyId?: string) => {
+    if (!requireSupabaseForWrite()) return;
+    const targetId = replyId ?? commentId;
+    void toggleCommentLikeRpc(targetId)
+      .then(() => refreshMarketplaceData())
+      .catch(() => {});
   };
 
   const publishProduct = (product: Product) => {
-    const needsReview = stored.adminSettings.requireListingApproval;
-    setStored((prev) => ({
-      ...prev,
-      customProducts: [product, ...prev.customProducts],
-      productStatuses: needsReview
-        ? { ...prev.productStatuses, [product.id]: 'pending' }
-        : prev.productStatuses,
-    }));
-    notify(
-      needsReview
-        ? `Submitted "${product.title}" for Admin approval`
-        : `Published "${product.title}" to Ibnstore`,
-      'success'
-    );
-  };
-
-  const clearConflictingRank = (
-    list: Product[],
-    overrides: Record<string, Product>,
-    targetId: string,
-    targetRank?: 1 | 2 | 3
-  ) => {
-    if (!targetRank) return { customProducts: list, productOverrides: overrides };
-    const nextCustom = list.map((p) =>
-      p.id !== targetId && p.trendingRank === targetRank ? { ...p, trendingRank: undefined } : p
-    );
-    const nextOverrides: Record<string, Product> = { ...overrides };
-    for (const prod of allProducts) {
-      if (prod.id !== targetId && prod.trendingRank === targetRank) {
-        nextOverrides[prod.id] = {
-          ...(nextOverrides[prod.id] ?? prod),
-          trendingRank: undefined,
-        };
-      }
-    }
-    return { customProducts: nextCustom, productOverrides: nextOverrides };
+    if (!requireSupabaseForWrite()) return;
+    const status: ListingStatus = adminSettings.requireListingApproval ? 'pending' : 'active';
+    const nextProduct: Product = { ...product, initialStatus: status };
+    void upsertProductRow(nextProduct, status)
+      .then(() => {
+        setProductsState((prev) => [nextProduct, ...prev.filter((p) => p.id !== nextProduct.id)]);
+        notify(
+          status === 'pending'
+            ? `Submitted "${product.title}" for Admin approval`
+            : `Published "${product.title}" to Ibnstore`,
+          'success'
+        );
+      })
+      .catch((err) => notify(err instanceof Error ? err.message : 'Publish failed.', 'error'));
   };
 
   const adminCreateProduct = (product: Product, status: ListingStatus = 'active') => {
-    setStored((prev) => {
-      const cleaned = clearConflictingRank(
-        prev.customProducts,
-        prev.productOverrides,
-        product.id,
-        product.trendingRank
-      );
-      return {
-        ...prev,
-        customProducts: [product, ...cleaned.customProducts],
-        productOverrides: cleaned.productOverrides,
-        productStatuses: {
-          ...prev.productStatuses,
-          [product.id]: status,
-        },
-      };
-    });
-    notify(`Added product "${product.title}"`, 'success');
+    if (!requireSupabaseForWrite()) return;
+    const nextProduct: Product = { ...product, initialStatus: status };
+    void (async () => {
+      if (nextProduct.trendingRank) {
+        await updateProductTrendingRankRow(nextProduct.id, nextProduct.trendingRank);
+      }
+      await upsertProductRow(nextProduct, status);
+      await refreshMarketplaceData();
+      notify(`Added product "${product.title}"`, 'success');
+    })().catch((err) => notify(err instanceof Error ? err.message : 'Create product failed.', 'error'));
   };
 
   const updateProductListing = (
@@ -770,105 +899,84 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     updated: Product,
     status?: ListingStatus
   ) => {
-    setStored((prev) => {
-      const cleaned = clearConflictingRank(
-        prev.customProducts,
-        prev.productOverrides,
-        productId,
-        updated.trendingRank
-      );
-      return {
-        ...prev,
-        customProducts: cleaned.customProducts.map((p) => (p.id === productId ? updated : p)),
-        productOverrides: {
-          ...cleaned.productOverrides,
-          [productId]: updated,
-        },
-        productStatuses: status
-          ? {
-              ...prev.productStatuses,
-              [productId]: status,
-            }
-          : prev.productStatuses,
-      };
-    });
-    notify(`Updated "${updated.title}"`, 'success');
+    if (!requireSupabaseForWrite()) return;
+    const nextStatus = status ?? updated.initialStatus ?? productStatuses[productId] ?? 'active';
+    const nextProduct: Product = { ...updated, initialStatus: nextStatus };
+    void (async () => {
+      await upsertProductRow(nextProduct, nextStatus);
+      await updateProductTrendingRankRow(productId, nextProduct.trendingRank);
+      await refreshMarketplaceData();
+      notify(`Updated "${updated.title}"`, 'success');
+    })().catch((err) => notify(err instanceof Error ? err.message : 'Update product failed.', 'error'));
   };
 
   const adminSetProductTrendingRank = (productId: string, rank: 1 | 2 | 3 | undefined) => {
+    if (!requireSupabaseForWrite()) return;
     const existing = allProducts.find((p) => p.id === productId);
     if (!existing) return;
-    const updated: Product = { ...existing, trendingRank: rank };
-    setStored((prev) => {
-      const cleaned = clearConflictingRank(
-        prev.customProducts,
-        prev.productOverrides,
-        productId,
-        rank
-      );
-      return {
-        ...prev,
-        customProducts: cleaned.customProducts.map((p) => (p.id === productId ? updated : p)),
-        productOverrides: {
-          ...cleaned.productOverrides,
-          [productId]: updated,
-        },
-      };
-    });
-    notify(
-      rank ? `Assigned "${existing.title}" as Most Popular #${rank}` : `Removed "${existing.title}" from Most Popular`,
-      rank ? 'success' : 'info'
-    );
+    void updateProductTrendingRankRow(productId, rank)
+      .then(() => refreshMarketplaceData())
+      .then(() =>
+        notify(
+          rank
+            ? `Assigned "${existing.title}" as Most Popular #${rank}`
+            : `Removed "${existing.title}" from Most Popular`,
+          rank ? 'success' : 'info'
+        )
+      )
+      .catch((err) => notify(err instanceof Error ? err.message : 'Failed to update slot.', 'error'));
   };
 
   const setProductStatus = (productId: string, status: ListingStatus) => {
-    setStored((prev) => ({
-      ...prev,
-      productStatuses: {
-        ...prev.productStatuses,
-        [productId]: status,
-      },
-    }));
-    const label =
-      status === 'active'
-        ? 'Listing approved & published'
-        : status === 'hidden'
-          ? 'Listing hidden from storefront'
-          : 'Listing moved to pending';
-    notify(label, status === 'hidden' ? 'info' : 'success');
+    if (!requireSupabaseForWrite()) return;
+    void updateProductStatusRow(productId, status)
+      .then(() => {
+        setProductsState((prev) =>
+          prev.map((p) => (p.id === productId ? { ...p, initialStatus: status } : p))
+        );
+        const label =
+          status === 'active'
+            ? 'Listing approved & published'
+            : status === 'hidden'
+              ? 'Listing hidden from storefront'
+              : 'Listing moved to pending';
+        notify(label, status === 'hidden' ? 'info' : 'success');
+      })
+      .catch((err) => notify(err instanceof Error ? err.message : 'Status update failed.', 'error'));
   };
 
   const deleteProductListing = (productId: string) => {
-    setStored((prev) => ({
-      ...prev,
-      deletedProductIds: prev.deletedProductIds.includes(productId)
-        ? prev.deletedProductIds
-        : [...prev.deletedProductIds, productId],
-    }));
-    notify('Listing permanently removed', 'info');
+    if (!requireSupabaseForWrite()) return;
+    void deleteProductRow(productId)
+      .then(() => {
+        setProductsState((prev) => prev.filter((p) => p.id !== productId));
+        notify('Listing permanently removed', 'info');
+      })
+      .catch((err) => notify(err instanceof Error ? err.message : 'Delete failed.', 'error'));
   };
 
   const createPost = (post: MarketplacePost) => {
-    setStored((prev) => ({
-      ...prev,
-      customPosts: [post, ...prev.customPosts],
-    }));
-    notify(`Added post "${post.title}"`, 'success');
+    if (!requireSupabaseForWrite()) return;
+    void upsertPostRow(post)
+      .then(() => {
+        setPostsState((prev) => [post, ...prev.filter((p) => p.id !== post.id)]);
+        notify(`Added post "${post.title}"`, 'success');
+      })
+      .catch((err) => notify(err instanceof Error ? err.message : 'Failed to publish post.', 'error'));
   };
 
   const updatePost = (postId: string, updated: MarketplacePost) => {
-    setStored((prev) => ({
-      ...prev,
-      customPosts: prev.customPosts.map((p) => (p.id === postId ? updated : p)),
-      postOverrides: {
-        ...prev.postOverrides,
-        [postId]: updated,
-      },
-    }));
-    notify(`Updated post "${updated.title}"`, 'success');
+    if (!requireSupabaseForWrite()) return;
+    void upsertPostRow({ ...updated, id: postId })
+      .then(() => {
+        setPostsState((prev) => prev.map((p) => (p.id === postId ? updated : p)));
+        notify(`Updated post "${updated.title}"`, 'success');
+      })
+      .catch((err) => notify(err instanceof Error ? err.message : 'Update post failed.', 'error'));
   };
 
   const setPostStatus = (postId: string, status: PostStatus) => {
+    if (!requireSupabaseForWrite()) return;
     const existing = allPosts.find((p) => p.id === postId);
     if (!existing) return;
     const updated: MarketplacePost = {
@@ -876,24 +984,22 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       status,
       updatedAt: new Date().toISOString().slice(0, 10),
     };
-    setStored((prev) => ({
-      ...prev,
-      customPosts: prev.customPosts.map((p) => (p.id === postId ? updated : p)),
-      postOverrides: {
-        ...prev.postOverrides,
-        [postId]: updated,
-      },
-    }));
-    const msg =
-      status === 'published'
-        ? 'Post published to storefront'
-        : status === 'draft'
-          ? 'Post moved to drafts'
-          : 'Post hidden from storefront';
-    notify(msg, status === 'hidden' ? 'info' : 'success');
+    void upsertPostRow(updated)
+      .then(() => {
+        setPostsState((prev) => prev.map((p) => (p.id === postId ? updated : p)));
+        const msg =
+          status === 'published'
+            ? 'Post published to storefront'
+            : status === 'draft'
+              ? 'Post moved to drafts'
+              : 'Post hidden from storefront';
+        notify(msg, status === 'hidden' ? 'info' : 'success');
+      })
+      .catch((err) => notify(err instanceof Error ? err.message : 'Post status update failed.', 'error'));
   };
 
   const togglePinPost = (postId: string) => {
+    if (!requireSupabaseForWrite()) return;
     const existing = allPosts.find((p) => p.id === postId);
     if (!existing) return;
     const updated: MarketplacePost = {
@@ -901,25 +1007,20 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       pinned: !existing.pinned,
       updatedAt: new Date().toISOString().slice(0, 10),
     };
-    setStored((prev) => ({
-      ...prev,
-      customPosts: prev.customPosts.map((p) => (p.id === postId ? updated : p)),
-      postOverrides: {
-        ...prev.postOverrides,
-        [postId]: updated,
-      },
-    }));
-    notify(updated.pinned ? 'Post pinned to top' : 'Post unpinned', 'info');
+    void upsertPostRow(updated)
+      .then(() => refreshMarketplaceData())
+      .then(() => notify(updated.pinned ? 'Post pinned to top' : 'Post unpinned', 'info'))
+      .catch((err) => notify(err instanceof Error ? err.message : 'Pin toggle failed.', 'error'));
   };
 
   const deletePost = (postId: string) => {
-    setStored((prev) => ({
-      ...prev,
-      deletedPostIds: prev.deletedPostIds.includes(postId)
-        ? prev.deletedPostIds
-        : [...prev.deletedPostIds, postId],
-    }));
-    notify('Post permanently removed', 'info');
+    if (!requireSupabaseForWrite()) return;
+    void deletePostRow(postId)
+      .then(() => {
+        setPostsState((prev) => prev.filter((p) => p.id !== postId));
+        notify('Post permanently removed', 'info');
+      })
+      .catch((err) => notify(err instanceof Error ? err.message : 'Delete post failed.', 'error'));
   };
 
   const adminAddProductComment = (params: {
@@ -927,26 +1028,20 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     author: string;
     body: string;
   }) => {
-    const targetProduct = allProducts.find((p) => p.id === params.productId);
-    if (!targetProduct) return;
+    if (!requireSupabaseForWrite()) return;
     const now = new Date();
     const dateStr = `${now.getMonth() + 1}/${now.getDate()}/${now.getFullYear()}`;
-    const newComment = {
+    void insertCommentRow({
       id: `c-admin-${Date.now()}`,
-      author: params.author.trim() || stored.adminSettings.displayName,
-      date: dateStr,
+      productId: params.productId,
+      userId: adminSession?.userId ?? user?.id ?? null,
+      author: params.author.trim() || adminSettings.displayName,
+      dateLabel: dateStr,
       body: params.body.trim(),
-      likes: 0,
-      replies: [],
-    };
-    setStored((prev) => ({
-      ...prev,
-      commentsByProduct: {
-        ...prev.commentsByProduct,
-        [params.productId]: [newComment, ...targetProduct.comments],
-      },
-    }));
-    notify('Comment added to product listing', 'success');
+    })
+      .then(() => refreshMarketplaceData())
+      .then(() => notify('Comment added to product listing', 'success'))
+      .catch((err) => notify(err instanceof Error ? err.message : 'Failed to add comment.', 'error'));
   };
 
   const adminUpdateProductComment = (params: {
@@ -956,201 +1051,131 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     body: string;
     likes: number;
   }) => {
-    const targetProduct = allProducts.find((p) => p.id === params.productId);
-    if (!targetProduct) return;
-    const updatedComments = targetProduct.comments.map((c) =>
-      c.id === params.commentId
-        ? {
-            ...c,
-            author: params.author.trim() || c.author,
-            body: params.body.trim() || c.body,
-            likes: Math.max(0, Math.round(params.likes)),
-          }
-        : c
-    );
-    setStored((prev) => ({
-      ...prev,
-      commentsByProduct: {
-        ...prev.commentsByProduct,
-        [params.productId]: updatedComments,
-      },
-    }));
-    notify('Product comment updated', 'success');
+    if (!requireSupabaseForWrite()) return;
+    void updateCommentRow({
+      commentId: params.commentId,
+      author: params.author.trim() || adminSettings.displayName,
+      body: params.body.trim(),
+      likes: params.likes,
+    })
+      .then(() => refreshMarketplaceData())
+      .then(() => notify('Product comment updated', 'success'))
+      .catch((err) => notify(err instanceof Error ? err.message : 'Comment update failed.', 'error'));
   };
 
-  const adminDeleteProductComment = (productId: string, commentId: string) => {
-    const targetProduct = allProducts.find((p) => p.id === productId);
-    if (!targetProduct) return;
-    const updatedComments = targetProduct.comments.filter((c) => c.id !== commentId);
-    setStored((prev) => ({
-      ...prev,
-      commentsByProduct: {
-        ...prev.commentsByProduct,
-        [productId]: updatedComments,
-      },
-    }));
-    notify('Product comment deleted', 'info');
+  const adminDeleteProductComment = (_productId: string, commentId: string) => {
+    if (!requireSupabaseForWrite()) return;
+    void deleteCommentRow(commentId)
+      .then(() => refreshMarketplaceData())
+      .then(() => notify('Product comment deleted', 'info'))
+      .catch((err) => notify(err instanceof Error ? err.message : 'Comment delete failed.', 'error'));
   };
 
-  const adminDeleteProductReply = (productId: string, commentId: string, replyId: string) => {
-    const targetProduct = allProducts.find((p) => p.id === productId);
-    if (!targetProduct) return;
-    const updatedComments = targetProduct.comments.map((c) =>
-      c.id === commentId
-        ? { ...c, replies: c.replies.filter((r) => r.id !== replyId) }
-        : c
-    );
-    setStored((prev) => ({
-      ...prev,
-      commentsByProduct: {
-        ...prev.commentsByProduct,
-        [productId]: updatedComments,
-      },
-    }));
-    notify('Comment reply deleted', 'info');
+  const adminDeleteProductReply = (_productId: string, _commentId: string, replyId: string) => {
+    if (!requireSupabaseForWrite()) return;
+    void deleteCommentRow(replyId)
+      .then(() => refreshMarketplaceData())
+      .then(() => notify('Comment reply deleted', 'info'))
+      .catch((err) => notify(err instanceof Error ? err.message : 'Reply delete failed.', 'error'));
   };
 
   const adminCreateSeller = (creator: Creator, status: SellerStatus = 'approved') => {
-    setStored((prev) => ({
-      ...prev,
-      deletedCreatorHandles: prev.deletedCreatorHandles.filter((h) => h !== creator.handle),
-      customCreators: [
-        creator,
-        ...prev.customCreators.filter((c) => c.handle !== creator.handle),
-      ],
-      creatorOverrides: {
-        ...prev.creatorOverrides,
-        [creator.handle]: creator,
-      },
-      sellerStatuses: {
-        ...prev.sellerStatuses,
-        [creator.handle]: status,
-      },
-    }));
-    notify(`Added business seller "${creator.name}"`, 'success');
+    if (!requireSupabaseForWrite()) return;
+    const nextCreator: Creator = { ...creator, initialStatus: status };
+    void upsertCreatorRow(nextCreator, status)
+      .then(() => {
+        setCreatorsState((prev) => [
+          ...prev.filter((c) => c.handle !== nextCreator.handle),
+          nextCreator,
+        ]);
+        notify(`Added business seller "${creator.name}"`, 'success');
+      })
+      .catch((err) => notify(err instanceof Error ? err.message : 'Add seller failed.', 'error'));
   };
 
   const adminUpdateSeller = (handle: string, updated: Creator, status?: SellerStatus) => {
-    setStored((prev) => ({
-      ...prev,
-      customCreators: prev.customCreators.map((c) => (c.handle === handle ? updated : c)),
-      creatorOverrides: {
-        ...prev.creatorOverrides,
-        [handle]: updated,
-      },
-      sellerStatuses: status
-        ? {
-            ...prev.sellerStatuses,
-            [handle]: status,
-          }
-        : prev.sellerStatuses,
-      user:
-        status && prev.user && deriveUserHandle(prev.user.email) === handle
-          ? { ...prev.user, isSeller: status === 'approved' }
-          : prev.user,
-    }));
-    notify(`Updated seller "${updated.name}"`, 'success');
+    if (!requireSupabaseForWrite()) return;
+    const nextStatus = status ?? updated.initialStatus ?? sellerStatuses[handle] ?? 'approved';
+    const nextCreator: Creator = { ...updated, initialStatus: nextStatus };
+    void upsertCreatorRow(nextCreator, nextStatus)
+      .then(() => {
+        setCreatorsState((prev) => prev.map((c) => (c.handle === handle ? nextCreator : c)));
+        notify(`Updated seller "${updated.name}"`, 'success');
+      })
+      .catch((err) => notify(err instanceof Error ? err.message : 'Update seller failed.', 'error'));
   };
 
   const adminDeleteSeller = (handle: string) => {
-    setStored((prev) => {
-      const nextStatuses = { ...prev.sellerStatuses };
-      delete nextStatuses[handle];
-      const nextOverrides = { ...prev.creatorOverrides };
-      delete nextOverrides[handle];
-      return {
-        ...prev,
-        deletedCreatorHandles: prev.deletedCreatorHandles.includes(handle)
-          ? prev.deletedCreatorHandles
-          : [...prev.deletedCreatorHandles, handle],
-        customCreators: prev.customCreators.filter((c) => c.handle !== handle),
-        creatorOverrides: nextOverrides,
-        sellerStatuses: nextStatuses,
-        creatorRequests: prev.creatorRequests.filter((r) => r.handle !== handle),
-        user:
-          prev.user && deriveUserHandle(prev.user.email) === handle
-            ? { ...prev.user, isSeller: false }
-            : prev.user,
-      };
-    });
-    notify(`Removed seller @${handle}`, 'info');
+    if (!requireSupabaseForWrite()) return;
+    void deleteCreatorRow(handle)
+      .then(() => {
+        setCreatorsState((prev) => prev.filter((c) => c.handle !== handle));
+        notify(`Removed seller @${handle}`, 'info');
+      })
+      .catch((err) => notify(err instanceof Error ? err.message : 'Remove seller failed.', 'error'));
   };
 
   const setSellerStatus = (handle: string, status: SellerStatus) => {
-    setStored((prev) => ({
-      ...prev,
-      sellerStatuses: {
-        ...prev.sellerStatuses,
-        [handle]: status,
-      },
-      creatorRequests: prev.creatorRequests.map((req) =>
-        req.handle === handle
-          ? {
-              ...req,
-              status: status === 'approved' ? 'approved' : status === 'suspended' ? 'rejected' : 'pending',
-              reviewedAt: new Date().toISOString(),
-            }
-          : req
-      ),
-      user:
-        prev.user && deriveUserHandle(prev.user.email) === handle
-          ? { ...prev.user, isSeller: status === 'approved' }
-          : prev.user,
-    }));
+    if (!requireSupabaseForWrite()) return;
     const name = creatorsByHandle[handle]?.name ?? handle;
-    const verb =
-      status === 'approved' ? 'approved' : status === 'suspended' ? 'suspended' : 'moved to review';
-    notify(`Seller ${name} ${verb}`, status === 'suspended' ? 'info' : 'success');
+    void updateCreatorStatusRow(handle, status)
+      .then(() => refreshMarketplaceData())
+      .then(() => {
+        const verb =
+          status === 'approved' ? 'approved' : status === 'suspended' ? 'suspended' : 'moved to review';
+        notify(`Seller ${name} ${verb}`, status === 'suspended' ? 'info' : 'success');
+      })
+      .catch((err) => notify(err instanceof Error ? err.message : 'Seller status failed.', 'error'));
   };
 
   const toggleSellerVerified = (handle: string) => {
+    if (!requireSupabaseForWrite()) return;
     const current = creatorsByHandle[handle];
     if (!current) return;
-    const nextVerified = !current.verified;
-    const updated: Creator = { ...current, verified: nextVerified };
-    setStored((prev) => ({
-      ...prev,
-      customCreators: prev.customCreators.map((c) => (c.handle === handle ? updated : c)),
-      creatorOverrides: {
-        ...prev.creatorOverrides,
-        [handle]: updated,
-      },
-    }));
-    notify(
-      nextVerified
-        ? `Verified badge enabled for ${current.name}`
-        : `Verified badge removed for ${current.name}`,
-      'success'
-    );
+    const updated: Creator = { ...current, verified: !current.verified };
+    void upsertCreatorRow(updated, updated.initialStatus ?? 'approved')
+      .then(() => refreshMarketplaceData())
+      .then(() =>
+        notify(
+          updated.verified
+            ? `Verified badge enabled for ${current.name}`
+            : `Verified badge removed for ${current.name}`,
+          'success'
+        )
+      )
+      .catch((err) => notify(err instanceof Error ? err.message : 'Toggle failed.', 'error'));
   };
 
   const settleOrderPayout = (orderId: string) => {
-    setStored((prev) => ({
-      ...prev,
-      orders: prev.orders.map((o) => (o.id === orderId ? { ...o, payoutStatus: 'paid' } : o)),
-    }));
-    notify('Creator mobile money payout settled', 'success');
+    if (!requireSupabaseForWrite()) return;
+    void adminUpdateOrderPayoutRpc(orderId, 'paid')
+      .then(() => {
+        setOrders((prev) =>
+          prev.map((o) => (o.id === orderId ? { ...o, payoutStatus: 'paid' } : o))
+        );
+        notify('Creator mobile money payout settled', 'success');
+      })
+      .catch((err) => notify(err instanceof Error ? err.message : 'Settlement failed.', 'error'));
   };
 
   const refundOrder = (orderId: string) => {
-    setStored((prev) => ({
-      ...prev,
-      orders: prev.orders.map((o) => (o.id === orderId ? { ...o, payoutStatus: 'refunded' } : o)),
-    }));
-    notify('Order marked as refunded', 'info');
+    if (!requireSupabaseForWrite()) return;
+    void adminUpdateOrderPayoutRpc(orderId, 'refunded')
+      .then(() => {
+        setOrders((prev) =>
+          prev.map((o) => (o.id === orderId ? { ...o, payoutStatus: 'refunded' } : o))
+        );
+        notify('Order marked as refunded', 'info');
+      })
+      .catch((err) => notify(err instanceof Error ? err.message : 'Refund failed.', 'error'));
   };
 
   const userCreatorStatus = useMemo(
-    () =>
-      getCreatorRequestStatusForUser(
-        stored.user,
-        stored.creatorRequests,
-        stored.sellerStatuses
-      ),
-    [stored.user, stored.creatorRequests, stored.sellerStatuses]
+    () => getCreatorRequestStatusForUser(user, creatorRequests, sellerStatuses),
+    [user, creatorRequests, sellerStatuses]
   );
 
-  const updateUserAccount = (updates: {
+  const updateUserAccount = async (updates: {
     name?: string;
     phone?: string;
     bio?: string;
@@ -1158,64 +1183,83 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     preferredNetwork?: MobileMoneyProvider;
     notifyOrders?: boolean;
     notifyAdminReplies?: boolean;
-    passwordUpdated?: boolean;
+    newPassword?: string;
   }) => {
-    if (!stored.user) return;
-    const handle = deriveUserHandle(stored.user.email);
-    setStored((prev) => {
-      if (!prev.user) return prev;
-      const nextUser: UserSession = {
-        ...prev.user,
-        name: updates.name !== undefined ? updates.name.trim() : prev.user.name,
-        phone: updates.phone !== undefined ? updates.phone.trim() : prev.user.phone,
-        bio: updates.bio !== undefined ? updates.bio : prev.user.bio,
-        avatarDataUrl:
-          updates.avatarDataUrl !== undefined ? updates.avatarDataUrl : prev.user.avatarDataUrl,
-        preferredNetwork:
-          updates.preferredNetwork !== undefined
-            ? updates.preferredNetwork
-            : prev.user.preferredNetwork,
-        notifyOrders:
-          updates.notifyOrders !== undefined ? updates.notifyOrders : prev.user.notifyOrders,
-        notifyAdminReplies:
-          updates.notifyAdminReplies !== undefined
-            ? updates.notifyAdminReplies
-            : prev.user.notifyAdminReplies,
-        passwordUpdatedAt: updates.passwordUpdated
-          ? new Date().toISOString()
-          : prev.user.passwordUpdatedAt,
-      };
-      const existingCreator = prev.customCreators.find((c) => c.handle === handle);
-      const updatedCustomCreators = existingCreator
-        ? prev.customCreators.map((c) =>
-            c.handle === handle
-              ? {
-                  ...c,
-                  name: nextUser.name,
-                  bio: nextUser.bio || c.bio,
-                  initials: nextUser.name.slice(0, 2).toUpperCase(),
-                }
-              : c
-          )
-        : prev.customCreators;
-
+    if (!user || !isSupabaseConfigured || !supabase) {
       return {
-        ...prev,
-        user: nextUser,
-        customCreators: updatedCustomCreators,
+        valid: false,
+        error: supabaseConfigError || 'Sign in first to update your account.',
       };
-    });
-    notify(
-      updates.passwordUpdated ? 'Password updated securely' : 'Account settings saved',
-      'success'
-    );
+    }
+
+    try {
+      let passwordTimestamp: string | undefined;
+      if (updates.newPassword && updates.newPassword.trim().length >= 6) {
+        const { error: passErr } = await supabase.auth.updateUser({
+          password: updates.newPassword.trim(),
+        });
+        if (passErr) {
+          return { valid: false, error: passErr.message };
+        }
+        passwordTimestamp = new Date().toISOString();
+      }
+
+      const profilePatch: Parameters<typeof upsertProfileRow>[1] = {};
+      if (updates.name !== undefined) profilePatch.name = updates.name.trim();
+      if (updates.phone !== undefined) profilePatch.phone = updates.phone.trim();
+      if (updates.bio !== undefined) profilePatch.bio = updates.bio;
+      if (updates.avatarDataUrl !== undefined) profilePatch.avatar_url = updates.avatarDataUrl;
+      if (updates.preferredNetwork !== undefined) {
+        profilePatch.preferred_network = updates.preferredNetwork;
+      }
+      if (updates.notifyOrders !== undefined) profilePatch.notify_orders = updates.notifyOrders;
+      if (updates.notifyAdminReplies !== undefined) {
+        profilePatch.notify_admin_replies = updates.notifyAdminReplies;
+      }
+      if (passwordTimestamp) profilePatch.password_updated_at = passwordTimestamp;
+
+      if (Object.keys(profilePatch).length > 0) {
+        await upsertProfileRow(user.id, profilePatch);
+      }
+
+      setUser((prev) =>
+        prev
+          ? {
+              ...prev,
+              name: updates.name !== undefined ? updates.name.trim() : prev.name,
+              phone: updates.phone !== undefined ? updates.phone.trim() : prev.phone,
+              bio: updates.bio !== undefined ? updates.bio : prev.bio,
+              avatarDataUrl:
+                updates.avatarDataUrl !== undefined ? updates.avatarDataUrl : prev.avatarDataUrl,
+              preferredNetwork:
+                updates.preferredNetwork !== undefined
+                  ? updates.preferredNetwork
+                  : prev.preferredNetwork,
+              notifyOrders:
+                updates.notifyOrders !== undefined ? updates.notifyOrders : prev.notifyOrders,
+              notifyAdminReplies:
+                updates.notifyAdminReplies !== undefined
+                  ? updates.notifyAdminReplies
+                  : prev.notifyAdminReplies,
+              passwordUpdatedAt: passwordTimestamp ?? prev.passwordUpdatedAt,
+            }
+          : prev
+      );
+
+      notify(passwordTimestamp ? 'Password updated securely' : 'Account settings saved', 'success');
+      return { valid: true };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to save account settings.';
+      notify(msg, 'error');
+      return { valid: false, error: msg };
+    }
   };
 
   const submitCreatorRequest = (input: { tagline: string; reason: string }) => {
-    if (!stored.user) return;
-    const user = stored.user;
+    if (!user) return;
+    if (!requireSupabaseForWrite()) return;
+
     const handle = deriveUserHandle(user.email);
-    const now = new Date().toISOString();
     const request: CreatorRequest = {
       id: `creq-${Date.now()}`,
       userId: user.id,
@@ -1225,125 +1269,63 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       tagline: input.tagline.trim(),
       reason: input.reason.trim(),
       status: 'pending',
-      createdAt: now,
+      createdAt: new Date().toISOString(),
     };
 
-    const applicantCreator: Creator = {
-      handle,
-      name: user.name,
-      tagline: input.tagline.trim(),
-      bio: input.reason.trim(),
-      initials: user.name.slice(0, 2).toUpperCase(),
-      accentColor: '#7A1424',
-      verified: false,
-      followersCount: 0,
-      initialStatus: 'pending',
-    };
-
-    setStored((prev) => {
-      const otherRequests = prev.creatorRequests.filter(
-        (r) => r.userEmail.toLowerCase() !== user.email.toLowerCase()
+    void submitCreatorRequestRow(request)
+      .then(() => {
+        setCreatorRequests((prev) => [request, ...prev]);
+        notify(`Creator access request sent to Admin ${adminSettings.displayName}`, 'success');
+      })
+      .catch((err) =>
+        notify(err instanceof Error ? err.message : 'Unable to send request.', 'error')
       );
-      const hasCreator = prev.customCreators.some((c) => c.handle === handle);
-      return {
-        ...prev,
-        creatorRequests: [request, ...otherRequests],
-        customCreators: hasCreator
-          ? prev.customCreators.map((c) => (c.handle === handle ? applicantCreator : c))
-          : [applicantCreator, ...prev.customCreators],
-        sellerStatuses: {
-          ...prev.sellerStatuses,
-          [handle]: 'pending',
-        },
-      };
-    });
-    notify('Creator access request sent to Admin Ibn rashidy', 'success');
   };
 
   const reviewCreatorRequest = (requestId: string, decision: 'approved' | 'rejected') => {
-    const target = stored.creatorRequests.find((r) => r.id === requestId);
-    if (!target) return;
-    const sellerStatus: SellerStatus = decision === 'approved' ? 'approved' : 'suspended';
-    setStored((prev) => ({
-      ...prev,
-      creatorRequests: prev.creatorRequests.map((r) =>
-        r.id === requestId ? { ...r, status: decision, reviewedAt: new Date().toISOString() } : r
-      ),
-      sellerStatuses: {
-        ...prev.sellerStatuses,
-        [target.handle]: sellerStatus,
-      },
-      customCreators: prev.customCreators.map((c) =>
-        c.handle === target.handle
-          ? {
-              ...c,
-              verified: decision === 'approved',
-              initialStatus: sellerStatus,
-            }
-          : c
-      ),
-      user:
-        prev.user && prev.user.email.toLowerCase() === target.userEmail.toLowerCase()
-          ? { ...prev.user, isSeller: decision === 'approved' }
-          : prev.user,
-    }));
-    notify(
-      decision === 'approved'
-        ? `${target.userName} approved as Ibnstore Seller`
-        : `Seller request for ${target.userName} rejected`,
-      decision === 'approved' ? 'success' : 'info'
-    );
+    if (!requireSupabaseForWrite()) return;
+    const target = creatorRequests.find((r) => r.id === requestId);
+    void reviewCreatorRequestRpc(requestId, decision)
+      .then(() => refreshMarketplaceData())
+      .then(() => {
+        if (target) {
+          notify(
+            decision === 'approved'
+              ? `${target.userName} approved as Ibnstore Seller`
+              : `Seller request for ${target.userName} rejected`,
+            decision === 'approved' ? 'success' : 'info'
+          );
+        }
+      })
+      .catch((err) => notify(err instanceof Error ? err.message : 'Review action failed.', 'error'));
   };
 
   const deleteCreatorRequest = (requestId: string) => {
-    const target = stored.creatorRequests.find((r) => r.id === requestId);
-    if (!target) return;
-    setStored((prev) => {
-      const nextRequests = prev.creatorRequests.filter((r) => r.id !== requestId);
-      const isAlreadyApproved = prev.sellerStatuses[target.handle] === 'approved';
-      const nextStatuses = { ...prev.sellerStatuses };
-      if (!isAlreadyApproved) {
-        delete nextStatuses[target.handle];
-      }
-      const hasProducts = allProducts.some((p) => p.creatorHandle === target.handle);
-      const isSeedCreator = INITIAL_CREATORS.some((c) => c.handle === target.handle);
-      const nextDeleted =
-        !isAlreadyApproved && !hasProducts && isSeedCreator && !prev.deletedCreatorHandles.includes(target.handle)
-          ? [...prev.deletedCreatorHandles, target.handle]
-          : prev.deletedCreatorHandles;
-
-      return {
-        ...prev,
-        creatorRequests: nextRequests,
-        sellerStatuses: nextStatuses,
-        customCreators:
-          !isAlreadyApproved && !hasProducts
-            ? prev.customCreators.filter((c) => c.handle !== target.handle)
-            : prev.customCreators,
-        deletedCreatorHandles: nextDeleted,
-        user:
-          !isAlreadyApproved &&
-          prev.user &&
-          prev.user.email.toLowerCase() === target.userEmail.toLowerCase()
-            ? { ...prev.user, isSeller: false }
-            : prev.user,
-      };
-    });
-    notify(`Deleted seller request from ${target.userName}`, 'info');
+    if (!requireSupabaseForWrite()) return;
+    const target = creatorRequests.find((r) => r.id === requestId);
+    void deleteCreatorRequestRow(requestId)
+      .then(() => {
+        setCreatorRequests((prev) => prev.filter((r) => r.id !== requestId));
+        if (target) {
+          notify(`Deleted seller request from ${target.userName}`, 'info');
+        }
+      })
+      .catch((err) => notify(err instanceof Error ? err.message : 'Delete failed.', 'error'));
   };
 
   const sendDirectMessage = (
     body: string,
     options?: { asAdminToEmail?: string; asAdminToName?: string }
   ) => {
+    if (!requireSupabaseForWrite()) return;
     const trimmed = body.trim();
     if (!trimmed) return;
 
     const isAdminReply = Boolean(options?.asAdminToEmail);
-    const targetEmail = options?.asAdminToEmail ?? stored.user?.email;
+    const targetEmail = options?.asAdminToEmail ?? user?.email;
     const targetName =
       options?.asAdminToName ??
-      (isAdminReply ? stored.adminSettings.displayName : stored.user?.name ?? 'Customer');
+      (isAdminReply ? adminSettings.displayName : user?.name ?? 'Customer');
     if (!targetEmail) return;
 
     const newMsg: DirectMessage = {
@@ -1357,111 +1339,120 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       readByUser: !isAdminReply,
     };
 
-    setStored((prev) => ({
-      ...prev,
-      directMessages: [...prev.directMessages, newMsg],
-    }));
-    if (isAdminReply) {
-      notify(`Reply sent to ${targetEmail}`, 'success');
-    } else {
-      notify(`Message sent to ${stored.adminSettings.displayName}`, 'success');
-    }
+    void insertDirectMessageRow({
+      ...newMsg,
+      userId: isAdminReply ? null : user?.id ?? null,
+    })
+      .then(() => {
+        setDirectMessages((prev) => [...prev, newMsg]);
+        notify(
+          isAdminReply
+            ? `Reply sent to ${targetEmail}`
+            : `Message sent to ${adminSettings.displayName}`,
+          'success'
+        );
+      })
+      .catch((err) => notify(err instanceof Error ? err.message : 'Message send failed.', 'error'));
   };
 
   const markThreadRead = (userEmail: string, reader: 'user' | 'admin') => {
+    if (!isSupabaseConfigured) return;
     const target = userEmail.toLowerCase();
-    setStored((prev) => ({
-      ...prev,
-      directMessages: prev.directMessages.map((m) => {
-        if (m.userEmail.toLowerCase() !== target) return m;
-        return reader === 'admin'
-          ? { ...m, readByAdmin: true }
-          : { ...m, readByUser: true };
-      }),
-    }));
+    setDirectMessages((prev) =>
+      prev.map((m) =>
+        m.userEmail.toLowerCase() === target
+          ? reader === 'admin'
+            ? { ...m, readByAdmin: true }
+            : { ...m, readByUser: true }
+          : m
+      )
+    );
+    void markThreadReadRows(userEmail, reader);
   };
 
   const adminSaveCarouselSlide = (slide: CarouselSlide) => {
-    setStored((prev) => {
-      const baseSlides =
-        prev.carouselSlides ?? buildDefaultCarouselSlides(products, creatorsByHandle, 6);
-      const exists = baseSlides.some((s) => s.id === slide.id);
-      const nextSlides = exists
-        ? baseSlides.map((s) => (s.id === slide.id ? slide : s))
-        : [slide, ...baseSlides];
-      return {
-        ...prev,
-        carouselSlides: nextSlides,
-      };
-    });
-    notify(`Carousel slide "${slide.title}" saved`, 'success');
+    if (!requireSupabaseForWrite()) return;
+    const baseSlides = storedCarouselSlides ?? carouselSlides;
+    const exists = baseSlides.some((s) => s.id === slide.id);
+    const nextSlides = exists
+      ? baseSlides.map((s) => (s.id === slide.id ? slide : s))
+      : [slide, ...baseSlides];
+    void replaceCarouselSlidesRows(nextSlides)
+      .then(() => {
+        setStoredCarouselSlides(nextSlides);
+        notify(`Carousel slide "${slide.title}" saved`, 'success');
+      })
+      .catch((err) => notify(err instanceof Error ? err.message : 'Failed to save slide.', 'error'));
   };
 
   const adminDeleteCarouselSlide = (slideId: string) => {
-    setStored((prev) => {
-      const baseSlides =
-        prev.carouselSlides ?? buildDefaultCarouselSlides(products, creatorsByHandle, 6);
-      return {
-        ...prev,
-        carouselSlides: baseSlides.filter((s) => s.id !== slideId),
-      };
-    });
-    notify('Carousel slide removed from Home', 'info');
+    if (!requireSupabaseForWrite()) return;
+    const nextSlides = (storedCarouselSlides ?? carouselSlides).filter((s) => s.id !== slideId);
+    void replaceCarouselSlidesRows(nextSlides)
+      .then(() => {
+        setStoredCarouselSlides(nextSlides);
+        notify('Carousel slide removed from Home', 'info');
+      })
+      .catch((err) => notify(err instanceof Error ? err.message : 'Failed to delete slide.', 'error'));
   };
 
   const adminToggleCarouselSlide = (slideId: string) => {
-    setStored((prev) => {
-      const baseSlides =
-        prev.carouselSlides ?? buildDefaultCarouselSlides(products, creatorsByHandle, 6);
-      return {
-        ...prev,
-        carouselSlides: baseSlides.map((s) =>
-          s.id === slideId ? { ...s, active: !s.active } : s
-        ),
-      };
-    });
-    notify('Carousel slide visibility updated', 'info');
+    if (!requireSupabaseForWrite()) return;
+    const nextSlides = (storedCarouselSlides ?? carouselSlides).map((s) =>
+      s.id === slideId ? { ...s, active: !s.active } : s
+    );
+    void replaceCarouselSlidesRows(nextSlides)
+      .then(() => {
+        setStoredCarouselSlides(nextSlides);
+        notify('Carousel slide visibility updated', 'info');
+      })
+      .catch((err) => notify(err instanceof Error ? err.message : 'Failed to update slide.', 'error'));
   };
 
   const adminMoveCarouselSlide = (slideId: string, direction: 'up' | 'down') => {
-    setStored((prev) => {
-      const baseSlides =
-        prev.carouselSlides ?? buildDefaultCarouselSlides(products, creatorsByHandle, 6);
-      return {
-        ...prev,
-        carouselSlides: moveCarouselSlide(baseSlides, slideId, direction),
-      };
-    });
+    if (!requireSupabaseForWrite()) return;
+    const nextSlides = moveCarouselSlide(storedCarouselSlides ?? carouselSlides, slideId, direction);
+    void replaceCarouselSlidesRows(nextSlides)
+      .then(() => setStoredCarouselSlides(nextSlides))
+      .catch((err) => notify(err instanceof Error ? err.message : 'Failed to reorder slides.', 'error'));
   };
 
   const adminResetCarouselSlides = () => {
-    setStored((prev) => ({
-      ...prev,
-      carouselSlides: null,
-    }));
-    notify('Home carousel reset to default featured products', 'info');
+    if (!requireSupabaseForWrite()) return;
+    void replaceCarouselSlidesRows([])
+      .then(() => {
+        setStoredCarouselSlides(null);
+        notify('Home carousel reset to default featured products', 'info');
+      })
+      .catch((err) => notify(err instanceof Error ? err.message : 'Failed to reset carousel.', 'error'));
   };
 
   const updateSiteContent = (
     updater: (prev: SiteContentConfig) => SiteContentConfig,
     toastMessage = 'Site pages & footer settings updated'
   ) => {
-    setStored((prev) => ({
-      ...prev,
-      siteContent: normalizeSiteContent(updater(prev.siteContent)),
-    }));
-    notify(toastMessage, 'success');
+    if (!requireSupabaseForWrite()) return;
+    const nextContent = normalizeSiteContent(updater(siteContent));
+    void saveSiteSettingsRow({ siteContent: nextContent })
+      .then(() => {
+        setSiteContent(nextContent);
+        notify(toastMessage, 'success');
+      })
+      .catch((err) => notify(err instanceof Error ? err.message : 'Failed to save site pages.', 'error'));
   };
 
   const resetSiteContent = () => {
-    setStored((prev) => ({
-      ...prev,
-      siteContent: DEFAULT_SITE_CONTENT,
-    }));
-    notify('Site pages & footer links restored to defaults', 'info');
+    if (!requireSupabaseForWrite()) return;
+    void saveSiteSettingsRow({ siteContent: DEFAULT_SITE_CONTENT })
+      .then(() => {
+        setSiteContent(DEFAULT_SITE_CONTENT);
+        notify('Site pages & footer links restored to defaults', 'info');
+      })
+      .catch((err) => notify(err instanceof Error ? err.message : 'Failed to restore defaults.', 'error'));
   };
 
   const submitContactMessage = (input: { name: string; email: string; message: string }) => {
+    if (!requireSupabaseForWrite()) return;
     const newMsg: DirectMessage = {
       id: `contact-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       userEmail: input.email.trim(),
@@ -1472,110 +1463,137 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       readByAdmin: false,
       readByUser: true,
     };
-    setStored((prev) => ({
-      ...prev,
-      directMessages: [...prev.directMessages, newMsg],
-    }));
+    void insertDirectMessageRow({
+      ...newMsg,
+      userId: user?.id ?? null,
+    })
+      .then(() => setDirectMessages((prev) => [...prev, newMsg]))
+      .catch((err) =>
+        notify(err instanceof Error ? err.message : 'Failed to submit contact form.', 'error')
+      );
   };
 
   const updateAdminSettings = (
-    updates: Partial<Omit<AdminSettingsConfig, 'passcode' | 'passwordUpdatedAt'>>,
+    updates: Partial<Omit<AdminSettingsConfig, 'passwordUpdatedAt'>>,
     toastMessage = 'Admin settings updated'
   ) => {
-    setStored((prev) => {
-      const nextSettings = normalizeAdminSettings({
-        ...prev.adminSettings,
-        ...updates,
-      });
-      const baseAdminCreator = INITIAL_CREATORS.find((c) => c.handle === 'ibnrashidy');
-      const existingAdminOverride = prev.creatorOverrides['ibnrashidy'] ?? baseAdminCreator;
-      const nextCreatorOverrides =
-        existingAdminOverride && nextSettings.displayName !== prev.adminSettings.displayName
+    if (!requireSupabaseForWrite()) return;
+    const nextSettings = normalizeAdminSettings({
+      ...adminSettings,
+      ...updates,
+    });
+    void (async () => {
+      await saveSiteSettingsRow({ adminConfig: nextSettings });
+      if (supabase && adminSession) {
+        await supabase
+          .from('admin_roles')
+          .update({
+            display_name: nextSettings.displayName,
+            role_label: nextSettings.roleLabel,
+            support_bio: nextSettings.supportBio,
+          })
+          .eq('user_id', adminSession.userId);
+      }
+      setAdminSettings(nextSettings);
+      setAdminSession((prev) =>
+        prev
           ? {
-              ...prev.creatorOverrides,
-              ibnrashidy: {
-                ...existingAdminOverride,
-                name: nextSettings.displayName,
-                initials:
-                  nextSettings.displayName
-                    .split(/\s+/)
-                    .filter(Boolean)
-                    .slice(0, 2)
-                    .map((w) => w[0]?.toUpperCase() ?? '')
-                    .join('') || 'IR',
-              },
-            }
-          : prev.creatorOverrides;
-
-      return {
-        ...prev,
-        adminSettings: nextSettings,
-        creatorOverrides: nextCreatorOverrides,
-        adminSession: prev.adminSession
-          ? {
-              ...prev.adminSession,
+              ...prev,
               name: nextSettings.displayName,
               email: nextSettings.email,
             }
-          : null,
-      };
-    });
-    notify(toastMessage, 'success');
+          : null
+      );
+      notify(toastMessage, 'success');
+    })().catch((err) => notify(err instanceof Error ? err.message : 'Save settings failed.', 'error'));
   };
 
-  const changeAdminPassword = (input: {
+  const changeAdminPassword = async (input: {
     currentPasscode: string;
     newPasscode: string;
     confirmPasscode: string;
   }) => {
-    const check = validateAdminPasswordChange({
-      currentPasscode: input.currentPasscode,
-      expectedPasscode: stored.adminSettings.passcode,
-      newPasscode: input.newPasscode,
-      confirmPasscode: input.confirmPasscode,
-    });
+    const check = validateAdminPasswordChange(input);
     if (!check.valid) {
       return check;
     }
-    setStored((prev) => ({
-      ...prev,
-      adminSettings: {
-        ...prev.adminSettings,
-        passcode: input.newPasscode.trim(),
-        passwordUpdatedAt: new Date().toISOString(),
-      },
-    }));
+
+    if (!isSupabaseConfigured || !supabase || !adminSession) {
+      return {
+        valid: false,
+        errors: { currentPasscode: 'Active authenticated Admin session required.' },
+      };
+    }
+
+    const { error: verifyErr } = await supabase.auth.signInWithPassword({
+      email: adminSession.email,
+      password: input.currentPasscode,
+    });
+    if (verifyErr) {
+      return {
+        valid: false,
+        errors: { currentPasscode: 'Current administrator password is incorrect.' },
+      };
+    }
+
+    const { error: updateErr } = await supabase.auth.updateUser({
+      password: input.newPasscode.trim(),
+    });
+    if (updateErr) {
+      return {
+        valid: false,
+        errors: { newPasscode: updateErr.message },
+      };
+    }
+
+    const nextSettings: AdminSettingsConfig = {
+      ...adminSettings,
+      passwordUpdatedAt: new Date().toISOString(),
+    };
+    await saveSiteSettingsRow({ adminConfig: nextSettings });
+    setAdminSettings(nextSettings);
     notify('Admin password updated securely', 'success');
-    return check;
+    return { valid: true, errors: {} };
   };
 
   const resetAdminPreferences = () => {
-    setStored((prev) => ({
-      ...prev,
-      adminSettings: {
-        ...DEFAULT_ADMIN_SETTINGS,
-        displayName: prev.adminSettings.displayName,
-        email: prev.adminSettings.email,
-        passcode: prev.adminSettings.passcode,
-        passwordUpdatedAt: prev.adminSettings.passwordUpdatedAt,
-      },
-    }));
-    notify('Admin dashboard preferences restored to defaults', 'info');
+    if (!requireSupabaseForWrite()) return;
+    const nextSettings: AdminSettingsConfig = {
+      ...DEFAULT_ADMIN_SETTINGS,
+      displayName: adminSettings.displayName,
+      email: adminSettings.email,
+      passwordUpdatedAt: adminSettings.passwordUpdatedAt,
+    };
+    void saveSiteSettingsRow({ adminConfig: nextSettings })
+      .then(() => {
+        setAdminSettings(nextSettings);
+        notify('Admin dashboard preferences restored to defaults', 'info');
+      })
+      .catch((err) => notify(err instanceof Error ? err.message : 'Reset failed.', 'error'));
   };
 
   return (
     <MarketplaceContext.Provider
       value={{
+        portalMode,
+        navigateToPortal,
+        supabaseConfigured: isSupabaseConfigured,
+        supabaseConfigError,
+        isLoadingMarketplace,
+        refreshMarketplaceData,
         currentPath,
         navigate,
         searchQuery,
         setSearchQuery,
-        theme: stored.theme,
+        theme,
         toggleTheme,
-        user: stored.user,
+        user,
         signIn,
+        signUp,
+        signInWithGoogle,
+        sendPasswordReset,
         signOut,
-        adminSession: stored.adminSession,
+        adminSession,
         adminSignIn,
         adminSignOut,
         creators,
@@ -1584,14 +1602,16 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         products,
         allPosts,
         posts,
-        unlockedIds: stored.unlockedIds,
-        savedIds: stored.savedIds,
-        followedHandles: stored.followedHandles,
-        productStatuses: stored.productStatuses,
-        sellerStatuses: stored.sellerStatuses,
-        orders: stored.orders,
+        unlockedIds,
+        savedIds,
+        followedHandles,
+        productStatuses,
+        sellerStatuses,
+        orders,
         unlockProduct,
         recordOrder,
+        downloadProductFile,
+        incrementProductView,
         toggleSaveProduct,
         toggleFollowCreator,
         addComment,
@@ -1624,13 +1644,13 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         setAccountModalOpen,
         adminChatOpen,
         setAdminChatOpen,
-        creatorRequests: stored.creatorRequests,
+        creatorRequests,
         userCreatorStatus,
         submitCreatorRequest,
         reviewCreatorRequest,
         deleteCreatorRequest,
         updateUserAccount,
-        directMessages: stored.directMessages,
+        directMessages,
         sendDirectMessage,
         markThreadRead,
         carouselSlides,
@@ -1641,11 +1661,11 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         adminMoveCarouselSlide,
         adminResetCarouselSlides,
         adminSetProductTrendingRank,
-        siteContent: stored.siteContent,
+        siteContent,
         updateSiteContent,
         resetSiteContent,
         submitContactMessage,
-        adminSettings: stored.adminSettings,
+        adminSettings,
         updateAdminSettings,
         changeAdminPassword,
         resetAdminPreferences,

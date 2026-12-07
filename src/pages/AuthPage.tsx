@@ -4,7 +4,16 @@ import { BrandLogo } from '../components/BrandLogo';
 import { useMarketplace } from '../context/MarketplaceContext';
 
 export function AuthPage() {
-  const { currentPath, navigate, signIn, notify } = useMarketplace();
+  const {
+    currentPath,
+    navigate,
+    signIn,
+    signUp,
+    signInWithGoogle,
+    sendPasswordReset,
+    supabaseConfigured,
+    supabaseConfigError,
+  } = useMarketplace();
 
   const params = useMemo(() => {
     const q = currentPath.includes('?') ? currentPath.split('?')[1] : '';
@@ -20,9 +29,12 @@ export function AuthPage() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
+  const [infoMessage, setInfoMessage] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setInfoMessage('');
     if (!email.trim() || !email.includes('@')) {
       setError('Please enter a valid email address.');
       return;
@@ -36,13 +48,63 @@ export function AuthPage() {
       return;
     }
     setError('');
-    signIn(email.trim(), mode === 'signup' ? name.trim() : undefined);
-    navigate(nextPath);
+    setSubmitting(true);
+
+    try {
+      if (mode === 'signin') {
+        const res = await signIn(email.trim(), password);
+        if (!res.valid) {
+          setError(res.error || 'Sign in failed.');
+          return;
+        }
+        navigate(nextPath);
+      } else {
+        const res = await signUp({
+          name: name.trim(),
+          email: email.trim(),
+          password,
+        });
+        if (!res.valid) {
+          setError(res.error || 'Account creation failed.');
+          return;
+        }
+        if (res.needsConfirmation) {
+          setInfoMessage(
+            'Account created! Check your email inbox and click the verification link before signing in.'
+          );
+          setMode('signin');
+          return;
+        }
+        navigate(nextPath);
+      }
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const handleGoogleContinue = () => {
-    signIn('creator@ibnstore.store', 'Amani Juma');
-    navigate(nextPath);
+  const handleGoogleContinue = async () => {
+    setError('');
+    setInfoMessage('');
+    setSubmitting(true);
+    try {
+      const res = await signInWithGoogle();
+      if (!res.valid && res.error) {
+        setError(res.error);
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleForgotPassword = async () => {
+    setError('');
+    setInfoMessage('');
+    const res = await sendPasswordReset(email);
+    if (!res.valid && res.error) {
+      setError(res.error);
+    } else if (res.valid) {
+      setInfoMessage('Password reset instructions sent if an account matches that email.');
+    }
   };
 
   return (
@@ -52,6 +114,15 @@ export function AuthPage() {
       </div>
 
       <div className="w-full max-w-md bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-800 rounded-2xl p-6 sm:p-7 shadow-sm space-y-5">
+        {!supabaseConfigured && supabaseConfigError && (
+          <div
+            role="status"
+            className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 text-xs text-amber-800 dark:text-amber-300"
+          >
+            {supabaseConfigError}
+          </div>
+        )}
+
         {/* Segmented Sign In / Sign Up Switch */}
         <div className="grid grid-cols-2 p-1 rounded-xl bg-slate-100 dark:bg-slate-900">
           <button
@@ -59,6 +130,7 @@ export function AuthPage() {
             onClick={() => {
               setMode('signin');
               setError('');
+              setInfoMessage('');
             }}
             className={`py-2 rounded-lg text-sm font-semibold transition-colors cursor-pointer ${
               mode === 'signin'
@@ -73,6 +145,7 @@ export function AuthPage() {
             onClick={() => {
               setMode('signup');
               setError('');
+              setInfoMessage('');
             }}
             className={`py-2 rounded-lg text-sm font-semibold transition-colors cursor-pointer ${
               mode === 'signup'
@@ -86,8 +159,9 @@ export function AuthPage() {
 
         <button
           type="button"
+          disabled={submitting}
           onClick={handleGoogleContinue}
-          className="w-full py-2.5 px-4 rounded-xl bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-sm font-semibold text-[#21252C] dark:text-white inline-flex items-center justify-center gap-2.5 transition-colors cursor-pointer"
+          className="w-full py-2.5 px-4 rounded-xl bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-sm font-semibold text-[#21252C] dark:text-white inline-flex items-center justify-center gap-2.5 transition-colors disabled:opacity-60 cursor-pointer"
         >
           <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
             <path
@@ -177,17 +251,30 @@ export function AuthPage() {
             </div>
           </div>
 
-          {error && (
+          {error && error !== supabaseConfigError && (
             <p role="alert" className="text-xs text-red-600 dark:text-red-400">
               {error}
             </p>
           )}
 
+          {infoMessage && (
+            <p role="status" className="text-xs text-emerald-700 dark:text-emerald-400">
+              {infoMessage}
+            </p>
+          )}
+
           <button
             type="submit"
-            className="w-full py-3 rounded-[10px] bg-[#7A1424] hover:bg-[#5E0E1B] text-white text-sm font-semibold transition-colors cursor-pointer"
+            disabled={submitting}
+            className="w-full py-3 rounded-[10px] bg-[#7A1424] hover:bg-[#5E0E1B] text-white text-sm font-semibold transition-colors disabled:opacity-60 cursor-pointer"
           >
-            {mode === 'signin' ? 'Sign In' : 'Create Account'}
+            {submitting
+              ? mode === 'signin'
+                ? 'Signing In...'
+                : 'Creating Account...'
+              : mode === 'signin'
+                ? 'Sign In'
+                : 'Create Account'}
           </button>
         </form>
 
@@ -195,9 +282,7 @@ export function AuthPage() {
           <div className="text-center">
             <button
               type="button"
-              onClick={() =>
-                notify('Password reset instructions sent if the account exists.', 'info')
-              }
+              onClick={handleForgotPassword}
               className="text-xs text-slate-500 dark:text-slate-400 hover:text-[#7A1424] dark:hover:text-[#F8951E] cursor-pointer"
             >
               Forgot your password?

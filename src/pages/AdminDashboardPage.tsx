@@ -33,7 +33,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { BrandLogo } from '../components/BrandLogo';
 import { AdminCarouselModal } from '../components/admin/AdminCarouselModal';
 import { AdminCommentModal } from '../components/admin/AdminCommentModal';
@@ -66,8 +66,7 @@ import {
   groupDirectMessageThreads,
 } from '../utils/account';
 import {
-  ADMIN_DEMO_EMAIL,
-  ADMIN_DEMO_PASSCODE,
+  PRIMARY_ADMIN_EMAIL,
   computeAdminMetrics,
   computeProviderBreakdown,
   filterAdminListings,
@@ -168,24 +167,34 @@ function PayoutStatusLabel({ status }: { status: PayoutStatus }) {
 }
 
 function AdminSignInScreen() {
-  const { adminSignIn, adminSettings, theme, toggleTheme, navigate } = useMarketplace();
-  const usesDefaultCreds =
-    !adminSettings.passwordUpdatedAt &&
-    adminSettings.email === ADMIN_DEMO_EMAIL &&
-    adminSettings.passcode === ADMIN_DEMO_PASSCODE;
+  const {
+    adminSignIn,
+    adminSettings,
+    theme,
+    toggleTheme,
+    navigateToPortal,
+    supabaseConfigured,
+    supabaseConfigError,
+  } = useMarketplace();
 
-  const [email, setEmail] = useState(adminSettings.email);
-  const [passcode, setPasscode] = useState(usesDefaultCreds ? ADMIN_DEMO_PASSCODE : '');
+  const [email, setEmail] = useState(adminSettings.email || PRIMARY_ADMIN_EMAIL);
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = adminSignIn(email, passcode);
-    if (!res.valid && res.error) {
-      setError(res.error);
-      return;
-    }
     setError('');
+    setSubmitting(true);
+    try {
+      const res = await adminSignIn(email, password);
+      if (!res.valid && res.error) {
+        setError(res.error);
+      }
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -210,7 +219,7 @@ function AdminSignInScreen() {
             </button>
             <button
               type="button"
-              onClick={() => navigate('/store')}
+              onClick={() => navigateToPortal('user', '/')}
               className="px-3.5 py-2 rounded-[10px] border border-slate-200 dark:border-slate-700 text-xs font-semibold text-[#21252C] dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
               <span>Storefront</span>
@@ -234,6 +243,15 @@ function AdminSignInScreen() {
             </p>
           </div>
 
+          {!supabaseConfigured && supabaseConfigError && (
+            <div
+              role="status"
+              className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 text-xs text-amber-800 dark:text-amber-300"
+            >
+              {supabaseConfigError}
+            </div>
+          )}
+
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
               <label
@@ -247,6 +265,7 @@ function AdminSignInScreen() {
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
+                placeholder={PRIMARY_ADMIN_EMAIL}
                 className="w-full h-11 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E]"
               />
             </div>
@@ -258,17 +277,27 @@ function AdminSignInScreen() {
               >
                 Admin Password
               </label>
-              <input
-                id="admin-login-passcode"
-                type="password"
-                value={passcode}
-                onChange={(e) => setPasscode(e.target.value)}
-                placeholder="Enter administrator password"
-                className="w-full h-11 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E]"
-              />
+              <div className="relative">
+                <input
+                  id="admin-login-passcode"
+                  type={showPassword ? 'text' : 'password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter administrator password"
+                  className="w-full h-11 pl-3.5 pr-10 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? 'Hide admin password' : 'Show admin password'}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
             </div>
 
-            {error && (
+            {error && error !== supabaseConfigError && (
               <p role="alert" className="text-xs text-red-600 dark:text-red-400">
                 {error}
               </p>
@@ -276,26 +305,17 @@ function AdminSignInScreen() {
 
             <button
               type="submit"
-              className="w-full h-11 rounded-[10px] bg-[#7A1424] hover:bg-[#5E0E1B] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+              disabled={submitting}
+              className="w-full h-11 rounded-[10px] bg-[#7A1424] hover:bg-[#5E0E1B] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
             >
               <Lock className="w-4 h-4" />
-              <span>Sign In to Admin Portal</span>
+              <span>{submitting ? 'Verifying Admin Role...' : 'Sign In to Admin Portal'}</span>
             </button>
           </form>
 
-          {usesDefaultCreds ? (
-            <div className="pt-4 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400 space-y-1">
-              <p className="font-semibold text-slate-700 dark:text-slate-300">
-                Default Admin Credentials ({adminSettings.displayName})
-              </p>
-              <p className="font-mono">Email: {ADMIN_DEMO_EMAIL}</p>
-              <p className="font-mono">Password: {ADMIN_DEMO_PASSCODE}</p>
-            </div>
-          ) : (
-            <div className="pt-4 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
-              Custom password security is enabled for <span className="font-semibold text-slate-700 dark:text-slate-200">{adminSettings.displayName}</span>.
-            </div>
-          )}
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
+            Role verification runs server-side via Supabase Authentication &amp; <span className="font-mono">admin_roles</span>.
+          </div>
         </div>
       </main>
     </div>
@@ -305,7 +325,6 @@ function AdminSignInScreen() {
 export function AdminDashboardPage() {
   const {
     adminSession,
-    adminSignIn,
     adminSignOut,
     allProducts,
     allPosts,
@@ -354,17 +373,8 @@ export function AdminDashboardPage() {
     savedIds,
     theme,
     toggleTheme,
-    navigate,
+    navigateToPortal,
   } = useMarketplace();
-
-  // Optional autostart query support for direct portal evaluation
-  useEffect(() => {
-    if (typeof window === 'undefined' || adminSession) return;
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('autostart') === '1') {
-      adminSignIn(adminSettings.email, adminSettings.passcode);
-    }
-  }, [adminSession, adminSignIn, adminSettings.email, adminSettings.passcode]);
 
   const [activeTab, setActiveTab] = useState<AdminTab>(adminSettings.defaultAdminTab);
   const [postsSubTab, setPostsSubTab] = useState<PostsSubTab>('marketplace');
@@ -670,7 +680,7 @@ export function AdminDashboardPage() {
 
             <button
               type="button"
-              onClick={() => navigate('/store')}
+              onClick={() => navigateToPortal('user', '/')}
               className="px-2.5 sm:px-3.5 py-2 rounded-[10px] border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#151B26] text-xs font-semibold text-[#21252C] dark:text-white hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1 sm:gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <span>Storefront</span>
@@ -862,7 +872,7 @@ export function AdminDashboardPage() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => navigate('/more')}
+                      onClick={() => navigateToPortal('user', '/more')}
                       className="px-3.5 py-2 rounded-[10px] border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#151B26] text-xs font-semibold text-[#21252C] dark:text-white hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                     >
                       <span>Preview More</span>
@@ -870,7 +880,7 @@ export function AdminDashboardPage() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => navigate('/store')}
+                      onClick={() => navigateToPortal('user', '/')}
                       className="px-4 py-2 rounded-[10px] bg-[#7A1424] hover:bg-[#5E0E1B] text-white text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                     >
                       <span>Preview Home</span>
@@ -1732,7 +1742,7 @@ export function AdminDashboardPage() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => navigate('/store')}
+                    onClick={() => navigateToPortal('user', '/')}
                     className="px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-[#21252C] dark:text-white hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto"
                   >
                     <span>Preview Home</span>
@@ -2120,7 +2130,7 @@ export function AdminDashboardPage() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => navigate('/more')}
+                      onClick={() => navigateToPortal('user', '/more')}
                       className="px-3 py-1.5 rounded-lg bg-[#7A1424]/10 dark:bg-[#F8951E]/15 text-[#7A1424] dark:text-[#F8951E] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
                     >
                       <span>Preview /more</span>
@@ -2433,7 +2443,7 @@ export function AdminDashboardPage() {
               <AdminPagesSection
                 onOpenPostsTab={() => setActiveTab('posts')}
                 onOpenMessagesTab={() => setActiveTab('messages')}
-                onPreviewPath={(path) => navigate(path === '/' ? '/store' : path)}
+                onPreviewPath={(path) => navigateToPortal('user', path === '/store' ? '/' : path)}
                 requestedSubTab={requestedPagesSubTab}
               />
             )}

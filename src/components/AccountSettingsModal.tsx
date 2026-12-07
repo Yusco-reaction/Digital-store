@@ -48,7 +48,7 @@ export function AccountSettingsModal() {
 
   if (!accountModalOpen || !user) return null;
 
-  const handleSavePassword = () => {
+  const handleSavePassword = async () => {
     if (newPassword.trim().length < 6) {
       setErrors((prev) => ({
         ...prev,
@@ -57,12 +57,19 @@ export function AccountSettingsModal() {
       return;
     }
     setErrors((prev) => ({ ...prev, newPassword: undefined }));
-    updateUserAccount({ passwordUpdated: true });
+    const res = await updateUserAccount({ newPassword: newPassword.trim() });
+    if (!res.valid) {
+      setErrors((prev) => ({
+        ...prev,
+        newPassword: res.error || 'Unable to update password.',
+      }));
+      return;
+    }
     setNewPassword('');
     setPasswordSaved(true);
   };
 
-  const handleSavePhone = () => {
+  const handleSavePhone = async () => {
     const check = validateAccountSettings({
       displayName: displayName || user.name,
       phone,
@@ -72,10 +79,10 @@ export function AccountSettingsModal() {
       return;
     }
     setErrors((prev) => ({ ...prev, phone: undefined }));
-    updateUserAccount({ phone });
+    await updateUserAccount({ phone });
   };
 
-  const handleSaveAll = (e: React.FormEvent) => {
+  const handleSaveAll = async (e: React.FormEvent) => {
     e.preventDefault();
     const check = validateAccountSettings({
       displayName,
@@ -87,15 +94,19 @@ export function AccountSettingsModal() {
       return;
     }
     setErrors({});
-    updateUserAccount({
+    const res = await updateUserAccount({
       name: displayName,
       phone,
       bio,
       preferredNetwork,
       notifyOrders,
       notifyAdminReplies,
-      passwordUpdated: newPassword.trim().length >= 6,
+      newPassword: newPassword.trim().length >= 6 ? newPassword.trim() : undefined,
     });
+    if (!res.valid) {
+      setErrors({ newPassword: res.error });
+      return;
+    }
     setAccountModalOpen(false);
   };
 

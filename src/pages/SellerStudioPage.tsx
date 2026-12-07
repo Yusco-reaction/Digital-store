@@ -1,6 +1,8 @@
 import { Clock, FileText, MessageCircle, PlusCircle, Sparkles, Upload } from 'lucide-react';
 import { useState } from 'react';
 import { useMarketplace } from '../context/MarketplaceContext';
+import { isSupabaseConfigured } from '../lib/supabase';
+import { uploadProductFile } from '../services/supabaseData';
 import type {
   DeliveredFile,
   ListingKind,
@@ -496,26 +498,54 @@ export function SellerStudioPage() {
                 <input
                   type="file"
                   multiple
-                  onChange={(e) => {
+                  onChange={async (e) => {
                     const list = e.target.files;
                     if (!list) return;
-                    Array.from(list).forEach((file) => {
-                      const reader = new FileReader();
-                      reader.onload = () => {
-                        if (typeof reader.result === 'string') {
-                          setUploadedFiles((prev) => [
+                    const tempId = `studio-${Date.now().toString(36)}`;
+                    for (const file of Array.from(list)) {
+                      const size = formatFileSize(file.size);
+                      const format = extractFileFormat(file.name);
+                      if (isSupabaseConfigured) {
+                        try {
+                          const uploaded = await uploadProductFile(file, creatorHandle, tempId);
+                          if (uploaded) {
+                            setUploadedFiles((prev) => [
+                              ...prev,
+                              {
+                                name: file.name,
+                                size,
+                                format,
+                                storageBucket: uploaded.storageBucket,
+                                storagePath: uploaded.storagePath,
+                              },
+                            ]);
+                            continue;
+                          }
+                        } catch (err) {
+                          setErrors((prev) => ({
                             ...prev,
-                            {
-                              name: file.name,
-                              size: formatFileSize(file.size),
-                              format: extractFileFormat(file.name),
-                              dataUrl: reader.result as string,
-                            },
-                          ]);
+                            externalUrl:
+                              err instanceof Error ? err.message : 'File upload failed.',
+                          }));
                         }
-                      };
-                      reader.readAsDataURL(file);
-                    });
+                      } else {
+                        const reader = new FileReader();
+                        reader.onload = () => {
+                          if (typeof reader.result === 'string') {
+                            setUploadedFiles((prev) => [
+                              ...prev,
+                              {
+                                name: file.name,
+                                size,
+                                format,
+                                dataUrl: reader.result as string,
+                              },
+                            ]);
+                          }
+                        };
+                        reader.readAsDataURL(file);
+                      }
+                    }
                   }}
                   className="sr-only"
                 />

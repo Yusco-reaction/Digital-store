@@ -27,16 +27,12 @@ import { MorePage } from './pages/MorePage';
 import { ProductDetailPage } from './pages/ProductDetailPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { SellerStudioPage } from './pages/SellerStudioPage';
+import { isAdminRoutePath } from './utils/portal';
 
 function AppRoutes() {
   const { currentPath } = useMarketplace();
   const pathname = currentPath.split('?')[0];
-  const isAdminPortal =
-    pathname === '/' ||
-    pathname === '' ||
-    pathname === '/admin' ||
-    pathname === '/admin.html' ||
-    pathname.startsWith('/admin/');
+  const isAdminPortal = isAdminRoutePath(pathname);
 
   useEffect(() => {
     if (isAdminPortal) {
@@ -124,7 +120,7 @@ function AppRoutes() {
 
 export default function App() {
   return (
-    <MarketplaceProvider>
+    <MarketplaceProvider portalMode="combined">
       <AppRoutes />
     </MarketplaceProvider>
   );

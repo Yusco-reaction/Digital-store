@@ -21,13 +21,11 @@ import type {
 import { formatPriceTzs, selectCarouselProducts } from './marketplace';
 
 export const ADMIN_DISPLAY_NAME = 'Ibn rashidy';
-export const ADMIN_DEMO_EMAIL = 'admin@ibnstore.store';
-export const ADMIN_DEMO_PASSCODE = 'Ibnstore@2026';
+export const PRIMARY_ADMIN_EMAIL = 'yuscoreaction4@gmail.com';
 
 export const DEFAULT_ADMIN_SETTINGS: AdminSettingsConfig = {
   displayName: ADMIN_DISPLAY_NAME,
-  email: ADMIN_DEMO_EMAIL,
-  passcode: ADMIN_DEMO_PASSCODE,
+  email: PRIMARY_ADMIN_EMAIL,
   roleLabel: 'Super Admin',
   supportBio: 'Super Admin · Direct Ibnstore Support',
   platformFeePercent: 10,
@@ -74,10 +72,6 @@ export function normalizeAdminSettings(
       typeof raw.email === 'string' && raw.email.trim().includes('@')
         ? raw.email.trim().toLowerCase()
         : DEFAULT_ADMIN_SETTINGS.email,
-    passcode:
-      typeof raw.passcode === 'string' && raw.passcode.trim().length >= 6
-        ? raw.passcode
-        : DEFAULT_ADMIN_SETTINGS.passcode,
     roleLabel:
       typeof raw.roleLabel === 'string' && raw.roleLabel.trim().length >= 2
         ? raw.roleLabel.trim()
@@ -118,29 +112,16 @@ export const MOBILE_MONEY_PROVIDERS: MobileMoneyProvider[] = [
   'Halotel',
 ];
 
-export function authenticateAdmin(
+export function validateAdminSignInInput(
   email: string,
-  passcode: string,
-  expected?: { email: string; passcode: string }
+  password: string
 ): { valid: boolean; error?: string } {
   const normalizedEmail = email.trim().toLowerCase();
-  if (!normalizedEmail || !normalizedEmail.includes('@')) {
+  if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
     return { valid: false, error: 'Enter a valid administrator email address.' };
   }
-  if (!passcode.trim()) {
-    return { valid: false, error: 'Enter your administrator password.' };
-  }
-  const targetEmail = (expected?.email ?? ADMIN_DEMO_EMAIL).trim().toLowerCase();
-  const targetPasscode = (expected?.passcode ?? ADMIN_DEMO_PASSCODE).trim();
-
-  if (normalizedEmail !== targetEmail || passcode.trim() !== targetPasscode) {
-    return {
-      valid: false,
-      error:
-        targetEmail === ADMIN_DEMO_EMAIL && targetPasscode === ADMIN_DEMO_PASSCODE
-          ? 'Invalid admin credentials. Use admin@ibnstore.store and Ibnstore@2026.'
-          : 'Invalid admin email or password.',
-    };
+  if (!password.trim() || password.trim().length < 6) {
+    return { valid: false, error: 'Enter your administrator password (min 6 characters).' };
   }
   return { valid: true };
 }
@@ -709,7 +690,9 @@ export function validateDeliveryConfig(params: {
 export function getDeliverySummaryLabel(delivered: Product['deliveredContent']): string {
   const hasFiles = delivered.files.length > 0;
   const hasLink = Boolean(delivered.externalUrl && delivered.externalUrl.trim());
-  const hasUploadedBinary = delivered.files.some((f) => Boolean(f.dataUrl));
+  const hasUploadedBinary = delivered.files.some(
+    (f) => Boolean(f.dataUrl) || Boolean(f.storagePath)
+  );
 
   if (hasFiles && hasLink) return 'File + Link';
   if (hasLink) return 'External Link';
@@ -720,9 +703,22 @@ export function getDeliverySummaryLabel(delivered: Product['deliveredContent']):
 
 export function triggerDeliveredFileDownload(
   file: DeliveredFile,
-  productTitle: string
+  productTitle: string,
+  resolvedSignedUrl?: string
 ): 'downloaded' | 'external' | 'bundle' {
   if (typeof document === 'undefined') return 'bundle';
+
+  if (resolvedSignedUrl && isValidExternalUrl(resolvedSignedUrl)) {
+    const a = document.createElement('a');
+    a.href = resolvedSignedUrl;
+    a.download = file.name || 'ibnstore-download';
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    return 'downloaded';
+  }
 
   if (file.dataUrl) {
     const a = document.createElement('a');
@@ -810,7 +806,6 @@ export function validateAdminProfileSettings(input: {
 
 export function validateAdminPasswordChange(input: {
   currentPasscode: string;
-  expectedPasscode: string;
   newPasscode: string;
   confirmPasscode: string;
 }): {
@@ -827,12 +822,12 @@ export function validateAdminPasswordChange(input: {
     confirmPasscode?: string;
   } = {};
 
-  if (input.currentPasscode.trim() !== input.expectedPasscode.trim()) {
-    errors.currentPasscode = 'Current admin password is incorrect.';
+  if (input.currentPasscode.trim().length < 6) {
+    errors.currentPasscode = 'Enter your current administrator password.';
   }
   if (input.newPasscode.trim().length < 6) {
     errors.newPasscode = 'New password must be at least 6 characters.';
-  } else if (input.newPasscode.trim() === input.expectedPasscode.trim()) {
+  } else if (input.newPasscode.trim() === input.currentPasscode.trim()) {
     errors.newPasscode = 'Choose a new password different from the current one.';
   }
   if (input.confirmPasscode.trim() !== input.newPasscode.trim()) {

@@ -1,69 +1,86 @@
-export type PortalMode = 'combined' | 'user' | 'admin';
+export type PortalMode = 'user' | 'admin' | 'combined';
 
-const ADMIN_ONLY_PREFIXES = ['/admin'];
+export const DEFAULT_USER_PORTAL_URL = 'https://ibn-store-user.onrender.com';
+export const DEFAULT_ADMIN_PORTAL_URL = 'https://ibn-store-admin.onrender.com';
+
+export interface PortalEnvConfig {
+  userPortalUrl?: string;
+  adminPortalUrl?: string;
+}
+
+function normalizeBaseUrl(url: string): string {
+  return url.trim().replace(/\/+$/, '');
+}
+
+export function resolvePortalPath(path: string, portalMode: PortalMode): string {
+  const clean = path.trim() || '/';
+  if (portalMode === 'user') {
+    if (clean === '/store') return '/';
+    return clean.startsWith('/') ? clean : `/${clean}`;
+  }
+  if (portalMode === 'admin') {
+    return '/';
+  }
+  return clean.startsWith('/') ? clean : `/${clean}`;
+}
 
 export function isAdminRoutePath(pathname: string): boolean {
-  const clean = pathname.split('?')[0] || '/';
+  const clean = pathname.split('?')[0].trim();
   return (
     clean === '/' ||
     clean === '' ||
     clean === '/admin' ||
     clean === '/admin.html' ||
-    ADMIN_ONLY_PREFIXES.some((prefix) => clean.startsWith(`${prefix}/`))
+    clean.startsWith('/admin/')
   );
 }
 
-export function normalizePortalPath(rawPath: string, portalMode: PortalMode): string {
-  const [rawPathname = '/', search = ''] = rawPath.split('?');
-  const suffix = search ? `?${search}` : '';
+export function buildCrossPortalUrl(
+  targetPortal: 'user' | 'admin',
+  path: string,
+  portalMode: PortalMode,
+  envConfig?: PortalEnvConfig
+): { external: boolean; url: string } {
+  const cleanPath = path.startsWith('/') ? path : `/${path}`;
 
   if (portalMode === 'combined') {
-    return rawPath || '/';
-  }
-
-  if (portalMode === 'user') {
-    if (isAdminRoutePath(rawPathname) || rawPathname === '/user.html') {
-      return `/store${suffix}`;
+    if (targetPortal === 'admin') {
+      return { external: false, url: '/' };
     }
-    return `${rawPathname}${suffix}`;
+    return { external: false, url: cleanPath === '/' ? '/store' : cleanPath };
   }
 
-  // portalMode === 'admin'
-  return `/${suffix}`;
-}
-
-export function shouldExitOnAndroidBack(pathname: string, portalMode: PortalMode): boolean {
-  const clean = pathname.split('?')[0] || '/';
-  if (portalMode === 'admin') {
-    return true;
+  if (portalMode === 'admin' && targetPortal === 'user') {
+    const base = normalizeBaseUrl(envConfig?.userPortalUrl || DEFAULT_USER_PORTAL_URL);
+    const normalizedPath = cleanPath === '/store' ? '/' : cleanPath;
+    return {
+      external: true,
+      url: `${base}${normalizedPath === '/' ? '' : normalizedPath}`,
+    };
   }
-  if (portalMode === 'user') {
-    return clean === '/' || clean === '' || clean === '/store' || clean === '/user.html';
+
+  if (portalMode === 'user' && targetPortal === 'admin') {
+    const base = normalizeBaseUrl(envConfig?.adminPortalUrl || DEFAULT_ADMIN_PORTAL_URL);
+    return {
+      external: true,
+      url: `${base}${cleanPath === '/' ? '' : cleanPath}`,
+    };
   }
-  return clean === '/' || clean === '' || clean === '/store';
+
+  return {
+    external: false,
+    url: resolvePortalPath(cleanPath, portalMode),
+  };
 }
 
-export interface CapacitorTargetSpec {
-  target: 'user' | 'admin';
-  appId: string;
-  appName: string;
-  webDir: string;
-  apkFilename: string;
+export function getEnvPortalConfig(): PortalEnvConfig {
+  try {
+    const meta = import.meta as unknown as { env?: Record<string, string | undefined> };
+    return {
+      userPortalUrl: meta.env?.VITE_USER_PORTAL_URL,
+      adminPortalUrl: meta.env?.VITE_ADMIN_PORTAL_URL,
+    };
+  } catch {
+    return {};
+  }
 }
-
-export const CAPACITOR_TARGET_SPECS: Record<'user' | 'admin', CapacitorTargetSpec> = {
-  user: {
-    target: 'user',
-    appId: 'com.digitalsoko.user',
-    appName: 'DigitalSoko',
-    webDir: 'dist-user',
-    apkFilename: 'digitalsoko-user-portal.apk',
-  },
-  admin: {
-    target: 'admin',
-    appId: 'com.digitalsoko.admin',
-    appName: 'DigitalSoko Admin',
-    webDir: 'dist-admin',
-    apkFilename: 'digitalsoko-admin-dashboard.apk',
-  },
-};

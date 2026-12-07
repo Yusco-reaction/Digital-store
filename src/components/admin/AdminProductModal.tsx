@@ -1,5 +1,7 @@
 import { ExternalLink, FileUp, ImagePlus, Link2, Plus, Trash2, Upload, X } from 'lucide-react';
 import { useState } from 'react';
+import { isSupabaseConfigured } from '../../lib/supabase';
+import { uploadCoverImage, uploadProductFile } from '../../services/supabaseData';
 import type {
   Creator,
   DeliveredFile,
@@ -110,37 +112,64 @@ export function AdminProductModal({
   const [files, setFiles] = useState<DeliveredFile[]>(
     initialProduct?.deliveredContent.files ?? []
   );
+  const [uploadingFiles, setUploadingFiles] = useState(false);
+  const [uploadingCover, setUploadingCover] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
-  const handleProductFileUpload = (fileList: FileList | null) => {
+  const targetListingId = initialProduct?.id ?? `draft-${Date.now().toString(36)}`;
+
+  const handleProductFileUpload = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
-    Array.from(fileList).forEach((file) => {
-      const size = formatFileSize(file.size);
-      const format = extractFileFormat(file.name);
-      if (file.size <= 2 * 1024 * 1024) {
-        const reader = new FileReader();
-        reader.onload = () => {
-          if (typeof reader.result === 'string') {
+    setUploadingFiles(true);
+    try {
+      for (const file of Array.from(fileList)) {
+        const size = formatFileSize(file.size);
+        const format = extractFileFormat(file.name);
+        if (isSupabaseConfigured) {
+          const uploaded = await uploadProductFile(file, creatorHandle, targetListingId);
+          if (uploaded) {
             setFiles((prev) => [
               ...prev,
-              { name: file.name, size, format, dataUrl: reader.result as string },
+              {
+                name: file.name,
+                size,
+                format,
+                storageBucket: uploaded.storageBucket,
+                storagePath: uploaded.storagePath,
+              },
             ]);
+            continue;
           }
-        };
-        reader.readAsDataURL(file);
-      } else {
-        const objectUrl = URL.createObjectURL(file);
-        setFiles((prev) => [
-          ...prev,
-          { name: file.name, size, format, dataUrl: objectUrl },
-        ]);
+        }
+        if (file.size <= 2 * 1024 * 1024) {
+          const dataUrl = await new Promise<string | null>((resolve) => {
+            const reader = new FileReader();
+            reader.onload = () =>
+              resolve(typeof reader.result === 'string' ? reader.result : null);
+            reader.onerror = () => resolve(null);
+            reader.readAsDataURL(file);
+          });
+          if (dataUrl) {
+            setFiles((prev) => [...prev, { name: file.name, size, format, dataUrl }]);
+          }
+        } else {
+          const objectUrl = URL.createObjectURL(file);
+          setFiles((prev) => [...prev, { name: file.name, size, format, dataUrl: objectUrl }]);
+        }
       }
-    });
-    setErrors((prev) => {
-      const next = { ...prev };
-      delete next.files;
-      return next;
-    });
+      setErrors((prev) => {
+        const next = { ...prev };
+        delete next.files;
+        return next;
+      });
+    } catch (err) {
+      setErrors((prev) => ({
+        ...prev,
+        files: err instanceof Error ? err.message : 'File upload failed.',
+      }));
+    } finally {
+      setUploadingFiles(false);
+    }
   };
 
   const handleAddFileRow = () => {
@@ -569,20 +598,40 @@ export function AdminProductModal({
                 </label>
                 <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#7A1424]/10 dark:bg-[#F8951E]/15 text-[#7A1424] dark:text-[#F8951E] text-xs font-semibold cursor-pointer hover:opacity-90">
                   <ImagePlus className="w-3.5 h-3.5" />
-                  <span>Upload Cover</span>
+                  <span>{uploadingCover ? 'Uploading Cover...' : 'Upload Cover'}</span>
                   <input
                     type="file"
                     accept="image/*"
-                    onChange={(e) => {
+                    disabled={uploadingCover}
+                    onChange={async (e) => {
                       const file = e.target.files?.[0];
                       if (!file) return;
-                      const reader = new FileReader();
-                      reader.onload = () => {
-                        if (typeof reader.result === 'string') {
-                          setCoverImage(reader.result);
+                      if (isSupabaseConfigured) {
+                        setUploadingCover(true);
+                        try {
+                          const publicUrl = await uploadCoverImage(file, `products/${creatorHandle}`);
+                          if (publicUrl) {
+                            setCoverImage(publicUrl);
+                            return;
+                          }
+                        } catch (err) {
+                          setErrors((prev) => ({
+                            ...prev,
+                            coverImage:
+                              err instanceof Error ? err.message : 'Cover upload failed.',
+                          }));
+                        } finally {
+                          setUploadingCover(false);
                         }
-                      };
-                      reader.readAsDataURL(file);
+                      } else {
+                        const reader = new FileReader();
+                        reader.onload = () => {
+                          if (typeof reader.result === 'string') {
+                            setCoverImage(reader.result);
+                          }
+                        };
+                        reader.readAsDataURL(file);
+                      }
                     }}
                     className="sr-only"
                   />
@@ -708,13 +757,14 @@ export function AdminProductModal({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#7A1424] hover:bg-[#5E0E1B] text-white text-xs font-semibold cursor-pointer transition-colors">
                     <Upload className="w-3.5 h-3.5" />
-                    <span>Upload Product / Service File</span>
+                    <span>{uploadingFiles ? 'Uploading...' : 'Upload Product / Service File'}</span>
                     <input
                       id="admin-prod-file-upload"
                       type="file"
                       multiple
+                      disabled={uploadingFiles}
                       accept="*/*"
-                      onChange={(e) => handleProductFileUpload(e.target.files)}
+                      onChange={(e) => void handleProductFileUpload(e.target.files)}
                       className="sr-only"
                     />
                   </label>
@@ -760,9 +810,9 @@ export function AdminProductModal({
                             placeholder="Filename"
                             className="w-full h-9 px-3 rounded-lg bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-800 text-xs text-[#21252C] dark:text-white"
                           />
-                          {file.dataUrl && (
+                          {(file.dataUrl || file.storagePath) && (
                             <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400 shrink-0">
-                              Uploaded
+                              {file.storagePath ? 'Stored' : 'Uploaded'}
                             </span>
                           )}
                         </div>

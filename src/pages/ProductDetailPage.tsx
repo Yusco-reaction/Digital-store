@@ -16,11 +16,10 @@ import {
   ThumbsUp,
   UserPlus,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { MobileMoneyModal } from '../components/MobileMoneyModal';
 import { ProductCover } from '../components/ProductCover';
 import { useMarketplace } from '../context/MarketplaceContext';
-import { triggerDeliveredFileDownload } from '../utils/admin';
 import { canAccessFreeProduct, formatPriceTzs } from '../utils/marketplace';
 
 export function ProductDetailPage({ productId }: { productId: string }) {
@@ -34,6 +33,8 @@ export function ProductDetailPage({ productId }: { productId: string }) {
     followedHandles,
     unlockProduct,
     recordOrder,
+    downloadProductFile,
+    incrementProductView,
     toggleSaveProduct,
     toggleFollowCreator,
     addComment,
@@ -41,6 +42,12 @@ export function ProductDetailPage({ productId }: { productId: string }) {
     adminSettings,
     notify,
   } = useMarketplace();
+
+  useEffect(() => {
+    if (productId) {
+      incrementProductView(productId);
+    }
+  }, [productId, incrementProductView]);
 
   const [expandedDesc, setExpandedDesc] = useState(false);
   const [showCheckout, setShowCheckout] = useState(false);
@@ -94,9 +101,9 @@ export function ProductDetailPage({ productId }: { productId: string }) {
     }
   };
 
-  const handleFreeUnlock = () => {
+  const handleFreeUnlock = async () => {
     if (!freeCheck.unlocked) return;
-    unlockProduct(product.id);
+    await unlockProduct(product.id);
     notify(`Unlocked "${product.title}" — added to your Library`, 'success');
   };
 
@@ -254,8 +261,7 @@ export function ProductDetailPage({ productId }: { productId: string }) {
                         key={`${file.name}-${idx}`}
                         type="button"
                         onClick={() => {
-                          triggerDeliveredFileDownload(file, product.title);
-                          notify(`Downloading ${file.name} (${file.size})`, 'success');
+                          void downloadProductFile(product, file);
                         }}
                         className="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-left hover:border-[#7A1424] dark:hover:border-[#F8951E] transition-colors cursor-pointer"
                       >
@@ -619,9 +625,8 @@ export function ProductDetailPage({ productId }: { productId: string }) {
         <MobileMoneyModal
           product={product}
           onClose={() => setShowCheckout(false)}
-          onSuccess={(provider, phone) => {
-            unlockProduct(product.id);
-            recordOrder({ product, provider, phone });
+          onSuccess={async (provider, phone) => {
+            await recordOrder({ product, provider, phone });
             notify(`Paid via ${provider} (${phone}) — unlocked!`, 'success');
           }}
         />

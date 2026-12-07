@@ -2,7 +2,6 @@ import { Bookmark, Download, ExternalLink, LockOpen, Users } from 'lucide-react'
 import { useState } from 'react';
 import { ProductCard } from '../components/ProductCard';
 import { useMarketplace } from '../context/MarketplaceContext';
-import { triggerDeliveredFileDownload } from '../utils/admin';
 
 export function LibraryPage() {
   const {
@@ -12,7 +11,7 @@ export function LibraryPage() {
     followedHandles,
     creatorsByHandle,
     navigate,
-    notify,
+    downloadProductFile,
   } = useMarketplace();
 
   const [tab, setTab] = useState<'unlocked' | 'saved' | 'following'>('unlocked');
@@ -138,8 +137,7 @@ export function LibraryPage() {
                       onClick={() => {
                         const firstFile = item.deliveredContent.files[0];
                         if (firstFile) {
-                          triggerDeliveredFileDownload(firstFile, item.title);
-                          notify(`Downloading ${firstFile.name}`, 'success');
+                          void downloadProductFile(item, firstFile);
                         }
                       }}
                       className={`px-4 py-2 rounded-[10px] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${

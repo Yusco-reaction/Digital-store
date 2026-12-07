@@ -1,3 +1,8 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 import { useEffect } from 'react';
 import { AccountSettingsModal } from './components/AccountSettingsModal';
 import { AdminDirectChatModal } from './components/AdminDirectChatModal';
@@ -23,11 +28,20 @@ import { ProfilePage } from './pages/ProfilePage';
 import { SellerStudioPage } from './pages/SellerStudioPage';
 
 function UserPortalRoutes() {
-  const { currentPath } = useMarketplace();
+  const { currentPath, navigate, navigateToPortal } = useMarketplace();
   const pathname = currentPath.split('?')[0];
+  const isAdminRedirect =
+    pathname === '/admin' ||
+    pathname === '/admin.html' ||
+    pathname.startsWith('/admin/');
 
   useEffect(() => {
-    if (pathname === '/' || pathname === '/store' || pathname === '/user.html') {
+    if (isAdminRedirect) {
+      navigateToPortal('admin', '/');
+      return;
+    }
+
+    if (pathname === '/' || pathname === '/store') {
       document.title = 'Buy & Sell Digital Products in East Africa | Ibnstore';
     } else if (pathname === '/browse') {
       document.title = 'Browse Digital Products & Services | Ibnstore';
@@ -47,12 +61,45 @@ function UserPortalRoutes() {
       document.title = 'My Profile | Ibnstore';
     } else if (pathname === '/sell') {
       document.title = 'Creator Studio | Ibnstore';
+    } else if (pathname === '/auth') {
+      document.title = 'Sign In or Create Account | Ibnstore';
     }
-  }, [pathname]);
+  }, [pathname, isAdminRedirect, navigateToPortal]);
+
+  if (isAdminRedirect) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F6F7F8] dark:bg-[#0B0F17] p-6">
+        <div className="max-w-md w-full rounded-2xl bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-800 p-6 text-center space-y-4">
+          <h1 className="text-lg font-bold text-[#21252C] dark:text-white">
+            Opening Admin Portal
+          </h1>
+          <p className="text-sm text-slate-600 dark:text-slate-400">
+            The Ibnstore Admin Dashboard is hosted on its own dedicated portal.
+          </p>
+          <div className="flex items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => navigateToPortal('admin', '/')}
+              className="px-4 py-2.5 rounded-xl bg-[#7A1424] hover:bg-[#5E0E1B] text-white text-sm font-semibold cursor-pointer"
+            >
+              Go to Admin Dashboard
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/')}
+              className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+            >
+              Back to Store
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   let content: React.ReactNode;
 
-  if (pathname === '/' || pathname === '' || pathname === '/store' || pathname === '/user.html') {
+  if (pathname === '/' || pathname === '' || pathname === '/store') {
     content = <HomePage />;
   } else if (pathname === '/browse') {
     content = <BrowsePage />;
