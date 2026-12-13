@@ -15,6 +15,7 @@ import { useMemo, useRef, useState } from 'react';
 import { ProductCard } from '../components/ProductCard';
 import { useMarketplace } from '../context/MarketplaceContext';
 import { deriveUserHandle, validateCreatorRequestForm } from '../utils/account';
+import { isServiceListingKind } from '../utils/marketplace';
 
 export function ProfilePage() {
   const {
@@ -84,8 +85,8 @@ export function ProfilePage() {
     [posts, handle]
   );
 
-  const productItems = userListings.filter((p) => p.kind === 'product');
-  const serviceItems = userListings.filter((p) => p.kind === 'service');
+  const productItems = userListings.filter((p) => !isServiceListingKind(p.kind));
+  const serviceItems = userListings.filter((p) => isServiceListingKind(p.kind));
   const wishlistProducts = useMemo(
     () => products.filter((p) => savedIds.includes(p.id)),
     [products, savedIds]

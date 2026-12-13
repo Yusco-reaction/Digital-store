@@ -10,6 +10,7 @@ import type {
   MarketplacePost,
   MobileMoneyProvider,
   PayoutStatus,
+  PopularRank,
   Product,
   SellerStatus,
   SiteContentConfig,
@@ -46,6 +47,7 @@ export interface MarketplacePublicSnapshot {
   creators: Creator[];
   products: Product[];
   posts: MarketplacePost[];
+  categories: string[];
   carouselSlides: CarouselSlide[];
   siteContent: SiteContentConfig;
   adminSettings: AdminSettingsConfig;
@@ -137,6 +139,7 @@ export async function fetchMarketplacePublicSnapshot(): Promise<MarketplacePubli
     postsRes,
     slidesRes,
     settingsRes,
+    categoriesRes,
   ] = await Promise.all([
     supabase.from('creators').select('*').order('created_at', { ascending: true }),
     supabase.from('products').select('*').order('created_at', { ascending: false }),
@@ -148,6 +151,11 @@ export async function fetchMarketplacePublicSnapshot(): Promise<MarketplacePubli
       .order('published_at', { ascending: false }),
     supabase.from('carousel_slides').select('*').order('sort_order', { ascending: true }),
     supabase.from('site_settings').select('*').eq('id', 'default').maybeSingle(),
+    supabase
+      .from('categories')
+      .select('name, sort_order')
+      .order('sort_order', { ascending: true })
+      .order('name', { ascending: true }),
   ]);
 
   const firstError =
@@ -164,6 +172,7 @@ export async function fetchMarketplacePublicSnapshot(): Promise<MarketplacePubli
       creators: [],
       products: [],
       posts: [],
+      categories: [],
       carouselSlides: [],
       siteContent,
       adminSettings,
@@ -180,6 +189,9 @@ export async function fetchMarketplacePublicSnapshot(): Promise<MarketplacePubli
     mapDbProductToProduct(row, commentsByProduct[row.id] ?? [])
   );
   const posts = ((postsRes.data ?? []) as DbPostRow[]).map(mapDbPostToPost);
+  const categories = ((categoriesRes.data ?? []) as Array<{ name?: string | null }>)
+    .map((row) => (typeof row.name === 'string' ? row.name.trim() : ''))
+    .filter((name) => name.length > 0);
   const carouselSlides = ((slidesRes.data ?? []) as DbCarouselSlideRow[]).map(mapDbCarouselSlide);
   const { siteContent, adminSettings } = mapDbSiteSettings(
     (settingsRes.data as DbSiteSettingsRow | null) ?? null
@@ -189,6 +201,7 @@ export async function fetchMarketplacePublicSnapshot(): Promise<MarketplacePubli
     creators,
     products,
     posts,
+    categories,
     carouselSlides,
     siteContent,
     adminSettings,
@@ -281,7 +294,7 @@ export async function updateProductStatusRow(productId: string, status: ListingS
 
 export async function updateProductTrendingRankRow(
   productId: string,
-  trendingRank: 1 | 2 | 3 | undefined
+  trendingRank: PopularRank | undefined
 ) {
   if (!supabase) return;
   if (trendingRank) {
@@ -295,6 +308,31 @@ export async function updateProductTrendingRankRow(
     .from('products')
     .update({ trending_rank: trendingRank ?? null })
     .eq('id', productId);
+  if (error) throw error;
+}
+
+export async function insertCategoryRow(params: {
+  id: string;
+  name: string;
+  slug: string;
+  sortOrder: number;
+}) {
+  if (!supabase) return;
+  const { error } = await supabase.from('categories').upsert(
+    {
+      id: params.id,
+      name: params.name,
+      slug: params.slug,
+      sort_order: params.sortOrder,
+    },
+    { onConflict: 'slug' }
+  );
+  if (error) throw error;
+}
+
+export async function deleteCategoryRow(name: string) {
+  if (!supabase) return;
+  const { error } = await supabase.from('categories').delete().eq('name', name);
   if (error) throw error;
 }
 
@@ -617,6 +655,7 @@ export function subscribeToMarketplaceChanges(onUpdate: () => void): () => void 
     .on('postgres_changes', { event: '*', schema: 'public', table: 'carousel_slides' }, onUpdate)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'direct_messages' }, onUpdate)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'site_settings' }, onUpdate)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'categories' }, onUpdate)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'product_comments' }, onUpdate)
     .subscribe();
 

@@ -115,6 +115,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     fileInfo: 'Service delivery: PDF Report within 15 mins',
     creatorHandle: 'bigdreamwriter',
     views: 15,
+    trendingRank: 4,
     coverImage: '/src/assets/images/prod_turnitin_check_1795944504312.jpg',
     coverTheme: {
       bgFrom: '#EFF6FF',
@@ -214,6 +215,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     fileInfo: 'Video Course · 12 HD Lessons + Practice Assets',
     creatorHandle: 'ubunifupocket',
     views: 29,
+    trendingRank: 5,
     coverImage: '/src/assets/images/prod_graphics_course_1795944505240.jpg',
     coverTheme: {
       bgFrom: '#1E3A8A',
@@ -328,6 +330,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     fileInfo: 'E-book PDF · 96 pages · 5.4 MB',
     creatorHandle: 'joelnanauka',
     views: 42,
+    trendingRank: 6,
     coverImage: '/src/assets/images/prod_mbina_kuuza_1795944506442.jpg',
     coverTheme: {
       bgFrom: '#D97706',

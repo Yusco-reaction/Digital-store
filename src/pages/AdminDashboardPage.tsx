@@ -56,6 +56,7 @@ import type {
   MarketplacePost,
   MobileMoneyProvider,
   PayoutStatus,
+  PopularRank,
   PostStatus,
   Product,
   ProductCategory,
@@ -77,7 +78,11 @@ import {
   getEffectiveProductStatus,
   getEffectiveSellerStatus,
 } from '../utils/admin';
-import { formatPriceTzs, MARKETPLACE_CATEGORIES } from '../utils/marketplace';
+import {
+  formatPriceTzs,
+  getListingKindShortLabel,
+  POPULAR_RANK_OPTIONS,
+} from '../utils/marketplace';
 
 type AdminTab = AdminDashboardTabId;
 type PostsSubTab = 'marketplace' | 'comments';
@@ -441,6 +446,9 @@ export function AdminDashboardPage() {
     adminSignOut,
     allProducts,
     allPosts,
+    categories,
+    addMarketplaceCategory,
+    deleteMarketplaceCategory,
     creators,
     creatorsByHandle,
     orders,
@@ -501,10 +509,13 @@ export function AdminDashboardPage() {
     setRequestedPagesSubTab({ tab, nonce: Date.now() });
   };
 
-  // Listings filters
+  // Listings & Categories filters
   const [listingQuery, setListingQuery] = useState('');
   const [listingStatusFilter, setListingStatusFilter] = useState<'all' | ListingStatus>('all');
   const [listingCategoryFilter, setListingCategoryFilter] = useState<'all' | ProductCategory>('all');
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [newCategoryError, setNewCategoryError] = useState('');
+  const [addingCategory, setAddingCategory] = useState(false);
 
   // Posts filters
   const [postQuery, setPostQuery] = useState('');
@@ -1383,7 +1394,7 @@ export function AdminDashboardPage() {
                       className="h-10 px-3 rounded-xl bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-800 text-xs font-semibold text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E] cursor-pointer"
                     >
                       <option value="all">All Categories</option>
-                      {MARKETPLACE_CATEGORIES.map((c) => (
+                      {categories.map((c) => (
                         <option key={c} value={c}>
                           {c}
                         </option>
@@ -1406,6 +1417,93 @@ export function AdminDashboardPage() {
                         </button>
                       ))}
                     </div>
+                  </div>
+                </div>
+
+                {/* Categories Manager */}
+                <div className="bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        Categories Manager ({categories.length})
+                      </h2>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Add custom categories anytime. Categories appear automatically when posting &amp; filtering on the storefront.
+                      </p>
+                    </div>
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        setNewCategoryError('');
+                        setAddingCategory(true);
+                        try {
+                          const res = await addMarketplaceCategory(newCategoryName);
+                          if (!res.valid) {
+                            setNewCategoryError(res.error || 'Could not add category.');
+                          } else {
+                            setNewCategoryName('');
+                          }
+                        } finally {
+                          setAddingCategory(false);
+                        }
+                      }}
+                      className="flex items-center gap-2 shrink-0"
+                    >
+                      <input
+                        type="text"
+                        value={newCategoryName}
+                        onChange={(e) => {
+                          setNewCategoryName(e.target.value);
+                          setNewCategoryError('');
+                        }}
+                        placeholder="Add new category..."
+                        aria-label="New marketplace category"
+                        className="h-9 w-44 sm:w-52 px-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={addingCategory}
+                        className="h-9 px-3.5 rounded-lg bg-[#7A1424] hover:bg-[#5E0E1B] text-white text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-60 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>{addingCategory ? 'Adding...' : 'Add Category'}</span>
+                      </button>
+                    </form>
+                  </div>
+
+                  {newCategoryError && (
+                    <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+                      {newCategoryError}
+                    </p>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {categories.map((cat) => {
+                      const usageCount = allProducts.filter(
+                        (p) => p.category.toLowerCase() === cat.toLowerCase()
+                      ).length;
+                      return (
+                        <span
+                          key={cat}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-medium text-[#21252C] dark:text-slate-200"
+                        >
+                          <span>{cat}</span>
+                          <span className="text-[10px] font-mono tabular-nums text-slate-400">
+                            ({usageCount})
+                          </span>
+                          {usageCount === 0 && (
+                            <button
+                              type="button"
+                              onClick={() => void deleteMarketplaceCategory(cat)}
+                              aria-label={`Remove unused category ${cat}`}
+                              className="text-slate-400 hover:text-red-600 cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          )}
+                        </span>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -1452,7 +1550,7 @@ export function AdminDashboardPage() {
                                     {item.title}
                                   </button>
                                   <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                                    {item.category} · {item.kind === 'service' ? 'Service' : 'Product'} · {getDeliverySummaryLabel(item.deliveredContent)}
+                                    {item.category} · {getListingKindShortLabel(item.kind)} · {getDeliverySummaryLabel(item.deliveredContent)}
                                   </p>
                                 </td>
                                 <td className="py-3 px-3 text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
@@ -1469,7 +1567,7 @@ export function AdminDashboardPage() {
                                       const val = e.target.value;
                                       adminSetProductTrendingRank(
                                         item.id,
-                                        val === 'none' ? undefined : (Number(val) as 1 | 2 | 3)
+                                        val === 'none' ? undefined : (Number(val) as PopularRank)
                                       );
                                     }}
                                     className={`h-8 px-2 rounded-lg border text-xs font-semibold cursor-pointer focus:outline-none ${
@@ -1479,9 +1577,11 @@ export function AdminDashboardPage() {
                                     }`}
                                   >
                                     <option value="none">Standard</option>
-                                    <option value="1">Popular #1</option>
-                                    <option value="2">Popular #2</option>
-                                    <option value="3">Popular #3</option>
+                                    {POPULAR_RANK_OPTIONS.map((rank) => (
+                                      <option key={rank} value={String(rank)}>
+                                        Popular #{rank}
+                                      </option>
+                                    ))}
                                   </select>
                                 </td>
                                 <td className="py-3 px-3 whitespace-nowrap">
@@ -2584,6 +2684,8 @@ export function AdminDashboardPage() {
               : 'active'
           }
           creators={creators}
+          categories={categories}
+          onAddCategory={addMarketplaceCategory}
           onClose={() => setProductModalState(null)}
           onSave={(product, status) => {
             if (productModalState.mode === 'create') {

@@ -208,7 +208,7 @@ CREATE TABLE IF NOT EXISTS public.products (
   id text PRIMARY KEY,
   title text NOT NULL,
   category text NOT NULL,
-  kind text NOT NULL DEFAULT 'product' CHECK (kind IN ('product', 'service')),
+  kind text NOT NULL DEFAULT 'product' CHECK (kind IN ('product', 'service', 'course', 'software', 'template', 'package', 'consultation')),
   price_tzs integer,
   negotiable boolean NOT NULL DEFAULT false,
   is_free boolean NOT NULL DEFAULT false,
@@ -219,7 +219,7 @@ CREATE TABLE IF NOT EXISTS public.products (
   file_info text,
   creator_handle text NOT NULL REFERENCES public.creators(handle) ON UPDATE CASCADE ON DELETE CASCADE,
   views integer NOT NULL DEFAULT 0,
-  trending_rank integer CHECK (trending_rank IN (1, 2, 3)),
+  trending_rank integer CHECK (trending_rank IS NULL OR (trending_rank >= 1 AND trending_rank <= 8)),
   cover_image text,
   cover_theme jsonb NOT NULL DEFAULT '{}'::jsonb,
   delivered_content jsonb NOT NULL DEFAULT '{}'::jsonb,
@@ -1033,6 +1033,7 @@ BEGIN
     BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.carousel_slides; EXCEPTION WHEN duplicate_object THEN NULL; END;
     BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.direct_messages; EXCEPTION WHEN duplicate_object THEN NULL; END;
     BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.site_settings; EXCEPTION WHEN duplicate_object THEN NULL; END;
+    BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.categories; EXCEPTION WHEN duplicate_object THEN NULL; END;
     BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.product_comments; EXCEPTION WHEN duplicate_object THEN NULL; END;
   END IF;
 END;

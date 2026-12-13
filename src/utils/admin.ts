@@ -524,6 +524,9 @@ export function validateAdminProductForm(input: AdminProductFormValues): {
   if (!input.creatorHandle.trim()) {
     errors.creatorHandle = 'Select or assign a creator.';
   }
+  if (!input.category.trim()) {
+    errors.category = 'Select or enter a category.';
+  }
   if (input.shortDescription.trim().length < 10) {
     errors.shortDescription = 'Short description must be at least 10 characters.';
   }

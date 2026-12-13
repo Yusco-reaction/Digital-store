@@ -23,10 +23,12 @@ import {
   deleteCreatorRow,
   deletePostRow,
   deleteProductRow,
+  deleteCategoryRow,
   fetchAdminSnapshot,
   fetchAuthenticatedUserData,
   fetchMarketplacePublicSnapshot,
   incrementProductViewsRpc,
+  insertCategoryRow,
   insertCommentRow,
   insertDirectMessageRow,
   markThreadReadRows,
@@ -61,6 +63,7 @@ import type {
   ListingStatus,
   MarketplacePost,
   MobileMoneyProvider,
+  PopularRank,
   PostStatus,
   Product,
   SellerStatus,
@@ -88,6 +91,12 @@ import {
   resolvePortalPath,
   type PortalMode,
 } from '../utils/portal';
+import {
+  MARKETPLACE_CATEGORIES,
+  mergeMarketplaceCategories,
+  normalizeCategoryName,
+  slugifyCategoryName,
+} from '../utils/marketplace';
 import { DEFAULT_SITE_CONTENT, normalizeSiteContent } from '../utils/siteContent';
 
 interface ToastItem {
@@ -142,6 +151,9 @@ interface MarketplaceContextValue {
   creatorsByHandle: Record<string, Creator>;
   allProducts: Product[];
   products: Product[];
+  categories: string[];
+  addMarketplaceCategory: (name: string) => Promise<{ valid: boolean; error?: string }>;
+  deleteMarketplaceCategory: (name: string) => Promise<void>;
   allPosts: MarketplacePost[];
   posts: MarketplacePost[];
   unlockedIds: string[];
@@ -228,7 +240,7 @@ interface MarketplaceContextValue {
   adminToggleCarouselSlide: (slideId: string) => void;
   adminMoveCarouselSlide: (slideId: string, direction: 'up' | 'down') => void;
   adminResetCarouselSlides: () => void;
-  adminSetProductTrendingRank: (productId: string, rank: 1 | 2 | 3 | undefined) => void;
+  adminSetProductTrendingRank: (productId: string, rank: PopularRank | undefined) => void;
   siteContent: SiteContentConfig;
   updateSiteContent: (
     updater: (prev: SiteContentConfig) => SiteContentConfig,
@@ -286,6 +298,9 @@ export function MarketplaceProvider({
   );
   const [postsState, setPostsState] = useState<MarketplacePost[]>(() =>
     isSupabaseConfigured ? [] : INITIAL_POSTS
+  );
+  const [dbCategories, setDbCategories] = useState<string[]>(() =>
+    isSupabaseConfigured ? [] : MARKETPLACE_CATEGORIES
   );
   const [orders, setOrders] = useState<AdminOrder[]>(() =>
     isSupabaseConfigured ? [] : INITIAL_ORDERS
@@ -365,6 +380,7 @@ export function MarketplaceProvider({
           setCreatorsState(publicData.creators);
           setProductsState(publicData.products);
           setPostsState(publicData.posts);
+          setDbCategories(publicData.categories);
           setStoredCarouselSlides(
             publicData.carouselSlides.length > 0 ? publicData.carouselSlides : null
           );
@@ -843,6 +859,10 @@ export function MarketplaceProvider({
   );
 
   const allProducts = productsState;
+  const categories = useMemo(
+    () => mergeMarketplaceCategories(dbCategories, allProducts),
+    [dbCategories, allProducts]
+  );
   const products = useMemo(
     () =>
       allProducts.filter((p) => {
@@ -1077,7 +1097,7 @@ export function MarketplaceProvider({
     })().catch((err) => notify(err instanceof Error ? err.message : 'Update product failed.', 'error'));
   };
 
-  const adminSetProductTrendingRank = (productId: string, rank: 1 | 2 | 3 | undefined) => {
+  const adminSetProductTrendingRank = (productId: string, rank: PopularRank | undefined) => {
     if (!requireSupabaseForWrite()) return;
     const existing = allProducts.find((p) => p.id === productId);
     if (!existing) return;
@@ -1091,7 +1111,75 @@ export function MarketplaceProvider({
           rank ? 'success' : 'info'
         )
       )
-      .catch((err) => notify(err instanceof Error ? err.message : 'Failed to update slot.', 'error'));
+      .catch((err) => {
+        const msg = err instanceof Error ? err.message : 'Failed to update slot.';
+        if (msg.includes('trending_rank') || msg.includes('23514')) {
+          notify(
+            'Run migration 202612130001_expand_popular_categories_kinds.sql in Supabase SQL Editor to enable slots #4–#8.',
+            'error'
+          );
+        } else {
+          notify(msg, 'error');
+        }
+      });
+  };
+
+  const addMarketplaceCategory = async (
+    rawName: string
+  ): Promise<{ valid: boolean; error?: string }> => {
+    const cleanName = normalizeCategoryName(rawName);
+    if (cleanName.length < 2) {
+      return { valid: false, error: 'Category name must be at least 2 characters.' };
+    }
+    if (categories.some((c) => c.toLowerCase() === cleanName.toLowerCase())) {
+      return { valid: false, error: `Category "${cleanName}" already exists.` };
+    }
+    if (!requireSupabaseForWrite()) {
+      return { valid: false, error: supabaseConfigError || 'Supabase not connected.' };
+    }
+    try {
+      const slug = slugifyCategoryName(cleanName);
+      await insertCategoryRow({
+        id: slug,
+        name: cleanName,
+        slug,
+        sortOrder: categories.length + 1,
+      });
+      setDbCategories((prev) =>
+        mergeMarketplaceCategories([...prev, cleanName], allProducts)
+      );
+      await refreshMarketplaceData();
+      notify(`Added category "${cleanName}"`, 'success');
+      return { valid: true };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to add category.';
+      notify(msg, 'error');
+      return { valid: false, error: msg };
+    }
+  };
+
+  const deleteMarketplaceCategory = async (name: string): Promise<void> => {
+    if (!requireSupabaseForWrite()) return;
+    const inUseCount = allProducts.filter(
+      (p) => p.category.toLowerCase() === name.toLowerCase()
+    ).length;
+    if (inUseCount > 0) {
+      notify(
+        `Cannot delete "${name}" because ${inUseCount} listing(s) use this category.`,
+        'error'
+      );
+      return;
+    }
+    try {
+      await deleteCategoryRow(name);
+      setDbCategories((prev) =>
+        prev.filter((c) => c.toLowerCase() !== name.toLowerCase())
+      );
+      await refreshMarketplaceData();
+      notify(`Removed category "${name}"`, 'info');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Failed to remove category.', 'error');
+    }
   };
 
   const setProductStatus = (productId: string, status: ListingStatus) => {
@@ -1772,6 +1860,9 @@ export function MarketplaceProvider({
         creatorsByHandle,
         allProducts,
         products,
+        categories,
+        addMarketplaceCategory,
+        deleteMarketplaceCategory,
         allPosts,
         posts,
         unlockedIds,

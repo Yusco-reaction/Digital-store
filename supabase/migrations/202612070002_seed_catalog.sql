@@ -39,7 +39,7 @@ INSERT INTO public.products (
   'Big Dream Writer Consult offers fast, affordable and confidential Turnitin plagiarism checks, AI detection reports, and academic review within 5–15 minutes.',
   E'Big Dream Writer Consult offers fast, affordable and confidential Turnitin plagiarism checks and AI detection reports.\n\n• Official Similarity & AI Writing Report PDF\n• Non-repository check (your paper is never stored)\n• Fast turnaround in 5–15 minutes\n• Affordable student-friendly rates',
   'Service delivery: PDF Report within 15 mins',
-  'bigdreamwriter', 15, NULL,
+  'bigdreamwriter', 15, 4,
   '/src/assets/images/prod_turnitin_check_1795944504312.jpg',
   '{"bgFrom":"#EFF6FF","bgTo":"#DBEAFE","accent":"#7A1424","label":"Verification Service","motif":"package"}'::jsonb,
   '{"headline":"Service Request & Upload Instructions","summary":"Submit your manuscript or proposal document directly via the Ibnstore delivery portal to receive your Turnitin Similarity + AI Report within 15 minutes.","files":[{"name":"Turnitin-Submission-Guide.pdf","size":"1.2 MB","format":"PDF"},{"name":"Sample-AI-Similarity-Report.pdf","size":"2.8 MB","format":"PDF"}]}'::jsonb
@@ -75,7 +75,7 @@ INSERT INTO public.products (
   'Hii ni course ya Graphics Design kwa kutumia simu ambapo utajifunza kutengeneza poster, flyer, logo, cv, business card, event banner, sticker na cover za vitabu.',
   E'Hii ni course ya Graphics Design kwa kutumia simu ambapo utajifunza kutengeneza poster, flyer, logo, cv, business card, event banner, sticker na cover za vitabu.\n\nCourse Outline:\n• Introduction & Design Principles\n• Poster & Social Media Flyer Design\n• Logo & Brand Identity on Mobile\n• CV, Business Cards & Book Covers\n• Exporting Print-Ready & HD Files',
   'Video Course · 12 HD Lessons + Practice Assets',
-  'ubunifupocket', 29, NULL,
+  'ubunifupocket', 29, 5,
   '/src/assets/images/prod_graphics_course_1795944505240.jpg',
   '{"bgFrom":"#1E3A8A","bgTo":"#172554","accent":"#F8951E","label":"Video Course","motif":"video"}'::jsonb,
   '{"headline":"Smartphone Graphics Design Course Access","summary":"All 12 video lessons, font packs, and PixelLab/Canva mobile templates are unlocked below.","files":[{"name":"Module-01-to-06-Video-Lessons.zip","size":"420 MB","format":"MP4 Bundle"},{"name":"Module-07-to-12-Video-Lessons.zip","size":"485 MB","format":"MP4 Bundle"},{"name":"Ubunifu-Fonts-And-Templates.zip","size":"64 MB","format":"ZIP"}]}'::jsonb
@@ -111,7 +111,7 @@ INSERT INTO public.products (
   'Siri za kuongeza mauzo yako kwa kutumia gharama ndogo na muda mfupi. Kitabu cha vitendo kwa wafanyabiashara wa kisasa.',
   'Kitabu cha "Mbinu za kuuza zaidi" kilichoandikwa na Joel Arthur Nanauka kinatoa mbinu za vitendo za kuvutia wateja, kujenga uaminifu, kufunga mauzo haraka, na kuongeza faida kwa kutumia gharama ndogo.',
   'E-book PDF · 96 pages · 5.4 MB',
-  'joelnanauka', 42, NULL,
+  'joelnanauka', 42, 6,
   '/src/assets/images/prod_mbina_kuuza_1795944506442.jpg',
   '{"bgFrom":"#D97706","bgTo":"#92400E","accent":"#FEF3C7","label":"Business E-book","motif":"book"}'::jsonb,
   '{"headline":"Mbinu za Kuuza Zaidi — Digital Edition","summary":"Download your personal copy of Mbinu za kuuza zaidi.","files":[{"name":"Mbinu-za-Kuuza-Zaidi-Joel-Nanauka.pdf","size":"5.4 MB","format":"PDF"}]}'::jsonb

@@ -7,6 +7,7 @@ import type {
   DeliveredFile,
   ListingKind,
   ListingStatus,
+  PopularRank,
   Product,
   ProductCategory,
 } from '../../types/marketplace';
@@ -16,13 +17,21 @@ import {
   validateAdminProductForm,
   validateDeliveryConfig,
 } from '../../utils/admin';
-import { MARKETPLACE_CATEGORIES } from '../../utils/marketplace';
+import {
+  isServiceListingKind,
+  LISTING_KIND_OPTIONS,
+  MARKETPLACE_CATEGORIES,
+  normalizeCategoryName,
+  POPULAR_RANK_OPTIONS,
+} from '../../utils/marketplace';
 
 interface AdminProductModalProps {
   mode: 'create' | 'edit';
   initialProduct?: Product;
   initialStatus?: ListingStatus;
   creators: Creator[];
+  categories?: string[];
+  onAddCategory?: (name: string) => Promise<{ valid: boolean; error?: string }>;
   onClose: () => void;
   onSave: (product: Product, status: ListingStatus) => void;
 }
@@ -40,6 +49,8 @@ export function AdminProductModal({
   initialProduct,
   initialStatus = 'active',
   creators,
+  categories,
+  onAddCategory,
   onClose,
   onSave,
 }: AdminProductModalProps) {
@@ -51,13 +62,21 @@ export function AdminProductModal({
         : 'paid'
     : 'paid';
 
+  const baseCategories =
+    categories && categories.length > 0 ? categories : MARKETPLACE_CATEGORIES;
+
   const [title, setTitle] = useState(initialProduct?.title ?? '');
   const [creatorHandle, setCreatorHandle] = useState(
     initialProduct?.creatorHandle ?? creators[0]?.handle ?? 'ubunifupocket'
   );
   const [category, setCategory] = useState<ProductCategory>(
-    initialProduct?.category ?? 'E-books & PDFs'
+    initialProduct?.category ?? baseCategories[0] ?? 'E-books & PDFs'
   );
+  const [addingCategory, setAddingCategory] = useState(false);
+  const [newCategoryDraft, setNewCategoryDraft] = useState('');
+  const [newCategoryError, setNewCategoryError] = useState('');
+  const [savingCategory, setSavingCategory] = useState(false);
+  const [localAddedCategories, setLocalAddedCategories] = useState<string[]>([]);
   const [kind, setKind] = useState<ListingKind>(initialProduct?.kind ?? 'product');
   const [pricingMode, setPricingMode] = useState<'paid' | 'free' | 'negotiable'>(initialPricingMode);
   const [priceTzsInput, setPriceTzsInput] = useState(
@@ -65,8 +84,8 @@ export function AdminProductModal({
   );
   const [status, setStatus] = useState<ListingStatus>(initialStatus);
   const [ctaLabel, setCtaLabel] = useState(initialProduct?.ctaLabel ?? 'Buy Now');
-  const [trendingRank, setTrendingRank] = useState<'none' | '1' | '2' | '3'>(
-    initialProduct?.trendingRank ? String(initialProduct.trendingRank) as '1' | '2' | '3' : 'none'
+  const [trendingRank, setTrendingRank] = useState<string>(
+    initialProduct?.trendingRank ? String(initialProduct.trendingRank) : 'none'
   );
   const [shortDescription, setShortDescription] = useState(
     initialProduct?.shortDescription ?? ''
@@ -217,6 +236,8 @@ export function AdminProductModal({
     const includeLink = deliveryType === 'link' || deliveryType === 'both';
     const includeFiles = deliveryType === 'file' || deliveryType === 'both';
 
+    const isSvc = isServiceListingKind(kind);
+
     const builtProduct: Product = {
       id,
       title: title.trim(),
@@ -226,14 +247,14 @@ export function AdminProductModal({
       isFree: pricingMode === 'free',
       negotiable: pricingMode === 'negotiable',
       initialStatus: status,
-      ctaLabel: ctaLabel.trim() || (kind === 'service' ? 'Request Service' : 'Buy Now'),
+      ctaLabel: ctaLabel.trim() || (isSvc ? 'Request Service' : 'Buy Now'),
       shortDescription: shortDescription.trim(),
       fullDescription: fullDescription.trim() || shortDescription.trim(),
       fileInfo: fileInfo.trim() || undefined,
       creatorHandle,
       views: initialProduct?.views ?? 1,
       trendingRank:
-        trendingRank === 'none' ? undefined : (Number(trendingRank) as 1 | 2 | 3),
+        trendingRank === 'none' ? undefined : (Number(trendingRank) as PopularRank),
       coverImage: coverImage.trim() || undefined,
       coverTheme: {
         bgFrom,
@@ -253,7 +274,7 @@ export function AdminProductModal({
         externalUrl: includeLink ? externalUrl.trim() : undefined,
         externalLinkLabel: includeLink
           ? externalLinkLabel.trim() ||
-            (kind === 'service' ? 'Open Service Link' : 'Open Product Link')
+            (isSvc ? 'Open Service Link' : 'Open Product Link')
           : undefined,
         files: includeFiles ? files.filter((f) => f.name.trim().length > 0) : [],
       },
@@ -339,24 +360,97 @@ export function AdminProductModal({
             </div>
 
             <div>
-              <label
-                htmlFor="admin-prod-category"
-                className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
-              >
-                Category
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label
+                  htmlFor="admin-prod-category"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                >
+                  Category
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAddingCategory((prev) => !prev);
+                    setNewCategoryError('');
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#7A1424] dark:text-[#F8951E] hover:underline cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>{addingCategory ? 'Close' : 'New Category'}</span>
+                </button>
+              </div>
               <select
                 id="admin-prod-category"
                 value={category}
                 onChange={(e) => setCategory(e.target.value as ProductCategory)}
                 className="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E]"
               >
-                {MARKETPLACE_CATEGORIES.map((cat) => (
+                {Array.from(
+                  new Set([
+                    ...baseCategories,
+                    ...localAddedCategories,
+                    ...(category ? [category] : []),
+                  ])
+                ).map((cat) => (
                   <option key={cat} value={cat}>
                     {cat}
                   </option>
                 ))}
               </select>
+
+              {addingCategory && (
+                <div className="mt-2 flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={newCategoryDraft}
+                    onChange={(e) => {
+                      setNewCategoryDraft(e.target.value);
+                      setNewCategoryError('');
+                    }}
+                    placeholder="New category name..."
+                    aria-label="New category name"
+                    className="flex-1 h-9 px-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424]"
+                  />
+                  <button
+                    type="button"
+                    disabled={savingCategory}
+                    onClick={async () => {
+                      const clean = normalizeCategoryName(newCategoryDraft);
+                      if (clean.length < 2) {
+                        setNewCategoryError('Enter at least 2 characters.');
+                        return;
+                      }
+                      if (onAddCategory) {
+                        setSavingCategory(true);
+                        try {
+                          const res = await onAddCategory(clean);
+                          if (!res.valid) {
+                            setNewCategoryError(res.error || 'Could not add category.');
+                            return;
+                          }
+                        } finally {
+                          setSavingCategory(false);
+                        }
+                      }
+                      setLocalAddedCategories((prev) =>
+                        prev.includes(clean) ? prev : [...prev, clean]
+                      );
+                      setCategory(clean);
+                      setNewCategoryDraft('');
+                      setNewCategoryError('');
+                      setAddingCategory(false);
+                    }}
+                    className="h-9 px-3 rounded-lg bg-[#7A1424] hover:bg-[#5E0E1B] text-white text-xs font-semibold whitespace-nowrap disabled:opacity-60 cursor-pointer"
+                  >
+                    {savingCategory ? 'Saving...' : 'Add'}
+                  </button>
+                </div>
+              )}
+              {newCategoryError && (
+                <p role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">
+                  {newCategoryError}
+                </p>
+              )}
             </div>
 
             <div>
@@ -372,8 +466,11 @@ export function AdminProductModal({
                 onChange={(e) => setKind(e.target.value as ListingKind)}
                 className="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E]"
               >
-                <option value="product">Digital Product</option>
-                <option value="service">Digital Service</option>
+                {LISTING_KIND_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -466,13 +563,15 @@ export function AdminProductModal({
               <select
                 id="admin-prod-trending"
                 value={trendingRank}
-                onChange={(e) => setTrendingRank(e.target.value as 'none' | '1' | '2' | '3')}
+                onChange={(e) => setTrendingRank(e.target.value)}
                 className="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E]"
               >
                 <option value="none">Not Featured</option>
-                <option value="1">Most Popular #1</option>
-                <option value="2">Most Popular #2</option>
-                <option value="3">Most Popular #3</option>
+                {POPULAR_RANK_OPTIONS.map((rank) => (
+                  <option key={rank} value={String(rank)}>
+                    Most Popular #{rank}
+                  </option>
+                ))}
               </select>
             </div>
           </div>

@@ -198,6 +198,31 @@ test('validateAdminProductForm and validateAdminPostForm enforce required fields
   assert.equal(badPost.valid, false);
   assert.ok(badPost.errors.title);
   assert.ok(badPost.errors.body);
+
+  const missingCatProduct = validateAdminProductForm({
+    title: 'Audio Course Bundle',
+    creatorHandle: 'ibnrashidy',
+    category: '   ',
+    kind: 'software',
+    pricingMode: 'paid',
+    priceTzsInput: '5000',
+    shortDescription: 'Complete audio course and software utility bundle.',
+    fullDescription: 'Complete audio course and software utility bundle.',
+  });
+  assert.equal(missingCatProduct.valid, false);
+
+  const customCatSoftware = validateAdminProductForm({
+    title: 'Swahili POS Desktop App',
+    creatorHandle: 'ibnrashidy',
+    category: 'Business Software',
+    kind: 'software',
+    pricingMode: 'paid',
+    priceTzsInput: '25000',
+    shortDescription: 'Offline-ready retail POS package for Tanzanian shops.',
+    fullDescription: 'Offline-ready retail POS package for Tanzanian shops.',
+  });
+  assert.equal(customCatSoftware.valid, true);
+  assert.equal(customCatSoftware.parsedPrice, 25000);
 });
 
 test('delivery helpers format file metadata, validate external URLs, and validate file/link modes', () => {

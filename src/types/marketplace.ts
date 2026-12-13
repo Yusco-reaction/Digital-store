@@ -1,16 +1,15 @@
-export type ProductCategory =
-  | 'E-books & PDFs'
-  | 'Videos'
-  | 'Templates'
-  | 'Courses'
-  | 'Package'
-  | 'Games'
-  | 'Course'
-  | 'Prompt'
-  | 'Program'
-  | 'Other';
+export type ProductCategory = string;
 
-export type ListingKind = 'product' | 'service';
+export type ListingKind =
+  | 'product'
+  | 'service'
+  | 'course'
+  | 'software'
+  | 'template'
+  | 'package'
+  | 'consultation';
+
+export type PopularRank = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 
 export type MobileMoneyProvider = 'M-Pesa' | 'Airtel Money' | 'Mixx by Yas' | 'Halotel';
 
@@ -75,7 +74,7 @@ export interface Product {
   fileInfo?: string;
   creatorHandle: string;
   views: number;
-  trendingRank?: 1 | 2 | 3;
+  trendingRank?: PopularRank;
   coverImage?: string;
   coverTheme: {
     bgFrom: string;

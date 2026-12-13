@@ -1,4 +1,10 @@
-import type { Creator, ListingKind, Product, ProductCategory } from '../types/marketplace';
+import type {
+  Creator,
+  ListingKind,
+  PopularRank,
+  Product,
+  ProductCategory,
+} from '../types/marketplace';
 
 export const MARKETPLACE_CATEGORIES: ProductCategory[] = [
   'E-books & PDFs',
@@ -12,6 +18,99 @@ export const MARKETPLACE_CATEGORIES: ProductCategory[] = [
   'Program',
   'Other',
 ];
+
+export const POPULAR_RANK_OPTIONS: readonly PopularRank[] = [1, 2, 3, 4, 5, 6, 7, 8] as const;
+export const MAX_POPULAR_SLOTS = 8;
+
+export function selectPopularProducts(
+  products: Product[],
+  minFillCount = 6,
+  maxSlots = MAX_POPULAR_SLOTS
+): Product[] {
+  const pinned = products
+    .filter((p) => p.trendingRank !== undefined)
+    .sort((a, b) => (a.trendingRank ?? 99) - (b.trendingRank ?? 99))
+    .slice(0, maxSlots);
+
+  if (pinned.length >= minFillCount) {
+    return pinned;
+  }
+
+  const pinnedIds = new Set(pinned.map((p) => p.id));
+  const fallbackByViews = [...products]
+    .filter((p) => !pinnedIds.has(p.id))
+    .sort((a, b) => b.views - a.views)
+    .slice(0, Math.max(0, minFillCount - pinned.length));
+
+  return [...pinned, ...fallbackByViews];
+}
+
+export const LISTING_KIND_OPTIONS: ReadonlyArray<{
+  id: ListingKind;
+  label: string;
+  shortLabel: string;
+}> = [
+  { id: 'product', label: 'Digital Product', shortLabel: 'Product' },
+  { id: 'service', label: 'Digital Service', shortLabel: 'Service' },
+  { id: 'course', label: 'Course / Training', shortLabel: 'Course' },
+  { id: 'software', label: 'Software / App', shortLabel: 'Software' },
+  { id: 'template', label: 'Template / Asset', shortLabel: 'Template' },
+  { id: 'package', label: 'Bundle / Package', shortLabel: 'Package' },
+  { id: 'consultation', label: 'Consultation', shortLabel: 'Consultation' },
+];
+
+export function isServiceListingKind(kind: ListingKind): boolean {
+  return kind === 'service' || kind === 'consultation';
+}
+
+export function getListingKindLabel(kind: ListingKind): string {
+  return (
+    LISTING_KIND_OPTIONS.find((opt) => opt.id === kind)?.label ?? 'Digital Product'
+  );
+}
+
+export function getListingKindShortLabel(kind: ListingKind): string {
+  return (
+    LISTING_KIND_OPTIONS.find((opt) => opt.id === kind)?.shortLabel ?? 'Product'
+  );
+}
+
+export function normalizeCategoryName(raw: string): string {
+  return raw.replace(/\s+/g, ' ').trim();
+}
+
+export function slugifyCategoryName(raw: string): string {
+  return (
+    normalizeCategoryName(raw)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'category'
+  );
+}
+
+export function mergeMarketplaceCategories(
+  dbCategories: string[],
+  products: Array<Pick<Product, 'category'>> = [],
+  fallbackDefaults: string[] = MARKETPLACE_CATEGORIES
+): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+
+  const pushUnique = (name: string) => {
+    const clean = normalizeCategoryName(name);
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    result.push(clean);
+  };
+
+  for (const cat of dbCategories) pushUnique(cat);
+  for (const cat of fallbackDefaults) pushUnique(cat);
+  for (const product of products) pushUnique(product.category);
+
+  return result;
+}
 
 export function formatPriceTzs(product: Pick<Product, 'priceTzs' | 'negotiable' | 'isFree'>): string {
   if (product.negotiable) {
@@ -39,7 +138,7 @@ export function formatVisitors(views: number): string {
 export interface ProductFilterOptions {
   query?: string;
   category?: ProductCategory | 'All';
-  kind?: 'all' | ListingKind;
+  kind?: 'all' | 'products_group' | 'services_group' | ListingKind;
   creatorHandle?: string;
 }
 
@@ -57,7 +156,11 @@ export function filterProducts(
     if (creatorHandle && item.creatorHandle !== creatorHandle) {
       return false;
     }
-    if (kind !== 'all' && item.kind !== kind) {
+    if (kind === 'products_group') {
+      if (isServiceListingKind(item.kind)) return false;
+    } else if (kind === 'services_group') {
+      if (!isServiceListingKind(item.kind)) return false;
+    } else if (kind !== 'all' && item.kind !== kind) {
       return false;
     }
     if (category !== 'All' && item.category !== category) {
@@ -86,12 +189,15 @@ export function filterProductsByTitleOrCategory(products: Product[], query: stri
   );
 }
 
-export function matchingMarketplaceCategories(query: string): ProductCategory[] {
+export function matchingMarketplaceCategories(
+  query: string,
+  categories: string[] = MARKETPLACE_CATEGORIES
+): ProductCategory[] {
   const q = query.trim().toLowerCase();
   if (!q) {
     return [];
   }
-  return MARKETPLACE_CATEGORIES.filter((category) => category.toLowerCase().includes(q));
+  return categories.filter((category) => category.toLowerCase().includes(q));
 }
 
 export function searchCreators(creators: Creator[], query: string): Creator[] {

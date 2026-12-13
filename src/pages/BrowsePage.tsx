@@ -4,13 +4,27 @@ import { ProductCard } from '../components/ProductCard';
 import { ProductCover } from '../components/ProductCover';
 import { useMarketplace } from '../context/MarketplaceContext';
 import type { ListingKind, ProductCategory } from '../types/marketplace';
-import { filterProducts, MARKETPLACE_CATEGORIES } from '../utils/marketplace';
+import {
+  filterProducts,
+  getListingKindLabel,
+  LISTING_KIND_OPTIONS,
+  MAX_POPULAR_SLOTS,
+  selectPopularProducts,
+} from '../utils/marketplace';
 
 type ViewMode = 'grid' | 'list' | 'compact';
+type BrowseKindFilter = 'all' | 'products_group' | 'services_group' | ListingKind;
 
 export function BrowsePage() {
-  const { currentPath, navigate, products, creatorsByHandle, searchQuery, setSearchQuery } =
-    useMarketplace();
+  const {
+    currentPath,
+    navigate,
+    products,
+    categories,
+    creatorsByHandle,
+    searchQuery,
+    setSearchQuery,
+  } = useMarketplace();
 
   const urlParams = useMemo(() => {
     const queryStr = currentPath.includes('?') ? currentPath.split('?')[1] : '';
@@ -20,8 +34,8 @@ export function BrowsePage() {
   const [category, setCategory] = useState<ProductCategory | 'All'>(
     (urlParams.get('category') as ProductCategory | 'All') || 'All'
   );
-  const [kind, setKind] = useState<'all' | ListingKind>(
-    (urlParams.get('type') as 'all' | ListingKind) || 'all'
+  const [kind, setKind] = useState<BrowseKindFilter>(
+    (urlParams.get('type') as BrowseKindFilter) || 'all'
   );
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [filterOpen, setFilterOpen] = useState(false);
@@ -30,7 +44,7 @@ export function BrowsePage() {
   useEffect(() => {
     const nextQ = urlParams.get('q');
     const nextCat = (urlParams.get('category') as ProductCategory | 'All') || 'All';
-    const nextType = (urlParams.get('type') as 'all' | ListingKind) || 'all';
+    const nextType = (urlParams.get('type') as BrowseKindFilter) || 'all';
     if (nextQ !== null) {
       setSearchQuery(nextQ);
     }
@@ -50,11 +64,7 @@ export function BrowsePage() {
   }, [filterOpen]);
 
   const trending = useMemo(
-    () =>
-      products
-        .filter((p) => p.trendingRank !== undefined)
-        .sort((a, b) => (a.trendingRank ?? 99) - (b.trendingRank ?? 99))
-        .slice(0, 3),
+    () => selectPopularProducts(products, 6, MAX_POPULAR_SLOTS),
     [products]
   );
 
@@ -71,21 +81,23 @@ export function BrowsePage() {
     navigate('/browse');
   };
 
+  const hasActiveFilter = category !== 'All' || kind !== 'all';
+
   return (
     <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-4 pb-6 space-y-5">
-      {/* Most Popular Posts (no number badges) */}
+      {/* Most Popular Posts (6+ desktop grid, no number badges) */}
       {trending.length > 0 && (
         <section aria-label="Most Popular Post" className="space-y-2.5">
           <h2 className="text-sm sm:text-base font-bold text-[#21252C] dark:text-white tracking-tight">
             Most Popular Post
           </h2>
-          <div className="grid grid-cols-3 sm:flex sm:flex-wrap gap-3 sm:gap-5">
+          <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-3 sm:gap-4">
             {trending.map((item) => (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => navigate(`/product/${item.id}`)}
-                className="group relative text-left sm:w-36 cursor-pointer"
+                className="group relative text-left w-full cursor-pointer"
               >
                 <div className="w-full aspect-[16/10] rounded-xl overflow-hidden bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-800 shadow-xs">
                   <ProductCover
@@ -127,10 +139,10 @@ export function BrowsePage() {
             <button
               type="button"
               onClick={() => setFilterOpen((prev) => !prev)}
-              aria-label="Filter by category"
+              aria-label="Filter by category or listing type"
               aria-expanded={filterOpen}
               className={`h-11 px-3.5 flex items-center gap-1 transition-colors shrink-0 cursor-pointer ${
-                category !== 'All'
+                hasActiveFilter
                   ? 'text-[#7A1424] dark:text-[#F8951E] bg-[#7A1424]/10 dark:bg-[#F8951E]/15'
                   : 'text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
               }`}
@@ -147,44 +159,90 @@ export function BrowsePage() {
           {filterOpen && (
             <div
               role="menu"
-              aria-label="Category filter options"
-              className="absolute right-2 top-[calc(100%+6px)] z-30 w-56 rounded-2xl bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-800 shadow-lg p-1.5"
+              aria-label="Category and listing type filter options"
+              className="absolute right-2 top-[calc(100%+6px)] z-30 w-64 sm:w-[440px] max-h-[75vh] overflow-y-auto rounded-2xl bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-800 shadow-lg p-2.5 grid grid-cols-1 sm:grid-cols-2 gap-3"
             >
-              <button
-                type="button"
-                role="menuitemradio"
-                aria-checked={category === 'All'}
-                onClick={() => {
-                  setCategory('All');
-                  setFilterOpen(false);
-                }}
-                className={`w-full text-left px-3 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
-                  category === 'All'
-                    ? 'bg-[#7A1424] text-white'
-                    : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                All Categories
-              </button>
-              {MARKETPLACE_CATEGORIES.map((cat) => (
+              <div className="space-y-0.5">
+                <p className="px-2.5 pt-1 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Categories
+                </p>
                 <button
-                  key={cat}
                   type="button"
                   role="menuitemradio"
-                  aria-checked={category === cat}
+                  aria-checked={category === 'All'}
                   onClick={() => {
-                    setCategory(cat);
+                    setCategory('All');
                     setFilterOpen(false);
                   }}
-                  className={`w-full text-left px-3 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
-                    category === cat
-                      ? 'bg-[#7A1424] text-white font-semibold'
+                  className={`w-full text-left px-3 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                    category === 'All'
+                      ? 'bg-[#7A1424] text-white'
                       : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
                   }`}
                 >
-                  {cat}
+                  All Categories
                 </button>
-              ))}
+                {categories.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={category === cat}
+                    onClick={() => {
+                      setCategory(cat);
+                      setFilterOpen(false);
+                    }}
+                    className={`w-full text-left px-3 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
+                      category === cat
+                        ? 'bg-[#7A1424] text-white font-semibold'
+                        : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+
+              <div className="border-t sm:border-t-0 sm:border-l border-slate-100 dark:border-slate-800 pt-2 sm:pt-0 sm:pl-3 space-y-0.5">
+                <p className="px-2.5 pt-1 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Listing Type
+                </p>
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={kind === 'all'}
+                  onClick={() => {
+                    setKind('all');
+                    setFilterOpen(false);
+                  }}
+                  className={`w-full text-left px-3 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                    kind === 'all'
+                      ? 'bg-[#7A1424] text-white'
+                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  All Listing Types
+                </button>
+                {LISTING_KIND_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={kind === opt.id}
+                    onClick={() => {
+                      setKind(opt.id);
+                      setFilterOpen(false);
+                    }}
+                    className={`w-full text-left px-3 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
+                      kind === opt.id
+                        ? 'bg-[#7A1424] text-white font-semibold'
+                        : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
         </div>
@@ -195,8 +253,8 @@ export function BrowsePage() {
             {(
               [
                 { id: 'all', label: 'All' },
-                { id: 'product', label: 'Products' },
-                { id: 'service', label: 'Services' },
+                { id: 'products_group', label: 'Products' },
+                { id: 'services_group', label: 'Services' },
               ] as const
             ).map((tab) => {
               const active = kind === tab.id;
@@ -260,11 +318,20 @@ export function BrowsePage() {
           </div>
         </div>
 
-        {(category !== 'All' || searchQuery.trim().length > 0) && (
+        {(hasActiveFilter || searchQuery.trim().length > 0) && (
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
             <span>
               Showing {filtered.length} {filtered.length === 1 ? 'result' : 'results'}
               {category !== 'All' ? ` in ${category}` : ''}
+              {kind !== 'all'
+                ? ` · ${
+                    kind === 'products_group'
+                      ? 'Products'
+                      : kind === 'services_group'
+                        ? 'Services'
+                        : getListingKindLabel(kind)
+                  }`
+                : ''}
               {searchQuery.trim() ? ` for "${searchQuery.trim()}"` : ''}
             </span>
             <button

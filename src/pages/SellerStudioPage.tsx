@@ -18,12 +18,17 @@ import {
   isValidExternalUrl,
   validateAdminPostForm,
 } from '../utils/admin';
-import { MARKETPLACE_CATEGORIES, validateNewListing } from '../utils/marketplace';
+import {
+  isServiceListingKind,
+  LISTING_KIND_OPTIONS,
+  validateNewListing,
+} from '../utils/marketplace';
 
 export function SellerStudioPage() {
   const {
     user,
     navigate,
+    categories,
     publishProduct,
     createPost,
     userCreatorStatus,
@@ -232,6 +237,16 @@ export function SellerStudioPage() {
               },
             ];
 
+    const isSvc = isServiceListingKind(kind);
+    const resolvedMotif: Product['coverTheme']['motif'] =
+      kind === 'course'
+        ? 'video'
+        : kind === 'software'
+          ? 'app'
+          : isSvc
+            ? 'package'
+            : 'book';
+
     const newProduct: Product = {
       id: newProductId,
       title: title.trim(),
@@ -240,10 +255,10 @@ export function SellerStudioPage() {
       priceTzs: result.parsedPrice,
       isFree: pricingMode === 'free',
       negotiable: pricingMode === 'negotiable',
-      ctaLabel: kind === 'service' ? 'Request Service' : 'Buy Now',
+      ctaLabel: isSvc ? 'Request Service' : 'Buy Now',
       shortDescription: shortDescription.trim(),
       fullDescription: shortDescription.trim(),
-      fileInfo: kind === 'service' ? 'Digital Service · Fast Turnaround' : 'Instant Digital Download',
+      fileInfo: isSvc ? 'Digital Service · Fast Turnaround' : 'Instant Digital Download',
       creatorHandle,
       views: 1,
       coverTheme: {
@@ -251,7 +266,7 @@ export function SellerStudioPage() {
         bgTo: '#3D0811',
         accent: '#F8951E',
         label: category,
-        motif: kind === 'service' ? 'package' : 'book',
+        motif: resolvedMotif,
       },
       deliveredContent: {
         headline: `${title.trim()} — Ready`,
@@ -266,7 +281,7 @@ export function SellerStudioPage() {
               : 'file',
         externalUrl: cleanExternal || undefined,
         externalLinkLabel: cleanExternal
-          ? kind === 'service'
+          ? isSvc
             ? 'Open Service Link'
             : 'Open Product Link'
           : undefined,
@@ -386,7 +401,7 @@ export function SellerStudioPage() {
                 onChange={(e) => setCategory(e.target.value as ProductCategory)}
                 className="w-full h-11 px-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E]"
               >
-                {MARKETPLACE_CATEGORIES.map((c) => (
+                {categories.map((c) => (
                   <option key={c} value={c}>
                     {c}
                   </option>
@@ -407,8 +422,11 @@ export function SellerStudioPage() {
                 onChange={(e) => setKind(e.target.value as ListingKind)}
                 className="w-full h-11 px-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E]"
               >
-                <option value="product">Digital Product</option>
-                <option value="service">Digital Service</option>
+                {LISTING_KIND_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
             </div>
           </div>

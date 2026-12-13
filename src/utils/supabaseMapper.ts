@@ -11,6 +11,7 @@ import type {
   MarketplacePost,
   MobileMoneyProvider,
   PayoutStatus,
+  PopularRank,
   PostCategory,
   PostStatus,
   Product,
@@ -256,9 +257,10 @@ export function mapDbProductToProduct(
   const theme = row.cover_theme ?? {};
   const delivered = row.delivered_content ?? {};
   const files: DeliveredFile[] = Array.isArray(delivered.files) ? delivered.files : [];
-  const rank =
-    row.trending_rank === 1 || row.trending_rank === 2 || row.trending_rank === 3
-      ? row.trending_rank
+  const rawRank = Number(row.trending_rank);
+  const rank: PopularRank | undefined =
+    Number.isInteger(rawRank) && rawRank >= 1 && rawRank <= 8
+      ? (rawRank as PopularRank)
       : undefined;
 
   return {

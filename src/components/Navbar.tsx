@@ -36,6 +36,7 @@ export function Navbar() {
     searchQuery,
     setSearchQuery,
     products,
+    categories,
     creatorsByHandle,
     theme,
     toggleTheme,
@@ -62,8 +63,8 @@ export function Navbar() {
   );
 
   const matchedCategories = useMemo(
-    () => matchingMarketplaceCategories(searchQuery),
-    [searchQuery]
+    () => matchingMarketplaceCategories(searchQuery, categories),
+    [searchQuery, categories]
   );
 
   const matchedProducts = useMemo(

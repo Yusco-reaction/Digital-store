@@ -8,7 +8,6 @@ import {
   filterProducts,
   filterProductsByTitleOrCategory,
   HOME_INITIAL_POST_LIMIT,
-  MARKETPLACE_CATEGORIES,
   paginateHomeFeed,
 } from '../utils/marketplace';
 
@@ -19,6 +18,7 @@ export function HomePage() {
   const {
     products,
     posts,
+    categories,
     followedHandles,
     creatorsByHandle,
     carouselSlides,
@@ -253,7 +253,7 @@ export function HomePage() {
         {/* Category Filter Bar when Explore -> Products */}
         {activeTab === 'explore' && exploreKind === 'products' && (
           <div className="flex items-center gap-2 overflow-x-auto pb-1">
-            {(['All', ...MARKETPLACE_CATEGORIES] as const).map((category) => (
+            {['All', ...categories].map((category) => (
               <button
                 key={category}
                 type="button"

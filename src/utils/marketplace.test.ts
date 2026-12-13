@@ -9,10 +9,16 @@ import {
   getNextCarouselIndex,
   getPrevCarouselIndex,
   HOME_INITIAL_POST_LIMIT,
+  isServiceListingKind,
+  LISTING_KIND_OPTIONS,
   matchingMarketplaceCategories,
+  MAX_POPULAR_SLOTS,
+  mergeMarketplaceCategories,
   paginateHomeFeed,
+  POPULAR_RANK_OPTIONS,
   searchCreators,
   selectCarouselProducts,
+  selectPopularProducts,
   validateMobileMoneyPhone,
   validateNewListing,
 } from './marketplace';
@@ -162,3 +168,51 @@ test('Ibn rashidy replaces Vinei across creators and products', () => {
   assert.equal(INITIAL_CREATORS.some((c) => c.name.toLowerCase().includes('vinei')), false);
   assert.equal(INITIAL_PRODUCTS.some((p) => p.creatorHandle.toLowerCase().includes('vinei')), false);
 });
+
+test('popular slots, dynamic categories, and expanded listing types behave as expected', () => {
+  assert.ok(POPULAR_RANK_OPTIONS.length >= 6);
+  assert.equal(MAX_POPULAR_SLOTS, 8);
+  assert.equal(
+    INITIAL_PRODUCTS.filter((p) => p.trendingRank !== undefined).length >= 6,
+    true
+  );
+
+  assert.ok(LISTING_KIND_OPTIONS.length >= 6);
+  assert.equal(isServiceListingKind('service'), true);
+  assert.equal(isServiceListingKind('consultation'), true);
+  assert.equal(isServiceListingKind('course'), false);
+  assert.equal(isServiceListingKind('software'), false);
+
+  const mergedCats = mergeMarketplaceCategories(
+    ['Audio Books', 'E-books & PDFs'],
+    [{ category: 'Fonts & Icons' }],
+    ['E-books & PDFs', 'Videos']
+  );
+  assert.deepEqual(mergedCats, ['Audio Books', 'E-books & PDFs', 'Videos', 'Fonts & Icons']);
+
+  const mixed = [
+    { ...INITIAL_PRODUCTS[0], id: 'k-course', kind: 'course' as const },
+    { ...INITIAL_PRODUCTS[0], id: 'k-consult', kind: 'consultation' as const },
+  ];
+  assert.equal(
+    filterProducts(mixed, CREATORS_BY_HANDLE, { kind: 'products_group' }).length,
+    1
+  );
+  assert.equal(
+    filterProducts(mixed, CREATORS_BY_HANDLE, { kind: 'services_group' }).length,
+    1
+  );
+  assert.equal(filterProducts(mixed, CREATORS_BY_HANDLE, { kind: 'course' }).length, 1);
+
+  const onlyThreePinned = INITIAL_PRODUCTS.slice(0, 8).map((p, idx) => ({
+    ...p,
+    trendingRank: idx < 3 ? ((idx + 1) as 1 | 2 | 3) : undefined,
+    views: (idx + 1) * 10,
+  }));
+  const popular = selectPopularProducts(onlyThreePinned, 6, 8);
+  assert.equal(popular.length, 6);
+  assert.equal(popular[0].trendingRank, 1);
+  assert.equal(popular[2].trendingRank, 3);
+  assert.equal(popular[3].views, 80);
+});
+

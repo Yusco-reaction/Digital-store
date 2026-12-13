@@ -1,7 +1,11 @@
 import { Eye, Heart } from 'lucide-react';
 import { useMarketplace } from '../context/MarketplaceContext';
 import type { Product } from '../types/marketplace';
-import { formatPriceTzs, formatVisitors } from '../utils/marketplace';
+import {
+  formatPriceTzs,
+  formatVisitors,
+  getListingKindShortLabel,
+} from '../utils/marketplace';
 import { ProductCover } from './ProductCover';
 
 interface ProductCardProps {
@@ -81,7 +85,7 @@ export function ProductCard({ product, variant = 'home' }: ProductCardProps) {
   }
 
   if (variant === 'list') {
-    const kindLabel = product.kind === 'service' ? 'SERVICE' : 'PRODUCT';
+    const kindLabel = getListingKindShortLabel(product.kind).toUpperCase();
     return (
       <article className="w-full group bg-white dark:bg-[#151B26] border border-slate-200/90 dark:border-slate-800 rounded-2xl p-2 sm:p-2.5 flex flex-row items-stretch gap-2.5 sm:gap-3.5 hover:border-slate-300 dark:hover:border-slate-700 hover:shadow-sm transition-all">
         <a
@@ -128,7 +132,7 @@ export function ProductCard({ product, variant = 'home' }: ProductCardProps) {
 
   // Distinct compact horizontal row view (Browse 3rd view style)
   if (variant === 'compact') {
-    const kindLabel = product.kind === 'service' ? 'Service' : 'Product';
+    const kindLabel = getListingKindShortLabel(product.kind);
     return (
       <article className="w-full group bg-white dark:bg-[#151B26] border border-slate-200/90 dark:border-slate-800 rounded-xl p-2 sm:p-2.5 flex items-center gap-3 hover:border-slate-300 dark:hover:border-slate-700 hover:shadow-xs transition-all">
         <a

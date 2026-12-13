@@ -20,7 +20,12 @@ import { useEffect, useMemo, useState } from 'react';
 import { MobileMoneyModal } from '../components/MobileMoneyModal';
 import { ProductCover } from '../components/ProductCover';
 import { useMarketplace } from '../context/MarketplaceContext';
-import { canAccessFreeProduct, formatPriceTzs } from '../utils/marketplace';
+import {
+  canAccessFreeProduct,
+  formatPriceTzs,
+  getListingKindShortLabel,
+  isServiceListingKind,
+} from '../utils/marketplace';
 
 export function ProductDetailPage({ productId }: { productId: string }) {
   const {
@@ -243,7 +248,7 @@ export function ProductDetailPage({ productId }: { productId: string }) {
                       <ExternalLink className="w-4 h-4 shrink-0" />
                       <span>
                         {product.deliveredContent.externalLinkLabel ||
-                          (product.kind === 'service'
+                          (isServiceListingKind(product.kind)
                             ? 'Open Service Link'
                             : 'Open Product Link')}
                       </span>
@@ -607,7 +612,7 @@ export function ProductDetailPage({ productId }: { productId: string }) {
                 className="text-left p-4 rounded-xl bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-800 hover:border-[#7A1424] dark:hover:border-[#F8951E] transition-colors cursor-pointer space-y-1.5"
               >
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-                  {item.kind === 'service' ? 'Service' : 'Product'}
+                  {getListingKindShortLabel(item.kind)}
                 </p>
                 <h3 className="text-sm font-semibold text-[#21252C] dark:text-white line-clamp-1">
                   {item.title}
