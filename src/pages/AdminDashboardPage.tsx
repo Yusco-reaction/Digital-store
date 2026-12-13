@@ -170,16 +170,21 @@ function AdminSignInScreen() {
   const {
     adminSignIn,
     sendPasswordReset,
+    passwordRecoveryMode,
+    completePasswordRecovery,
+    authCallbackError,
+    clearAuthCallbackError,
     adminSettings,
     theme,
     toggleTheme,
     navigateToPortal,
-    supabaseConfigured,
     supabaseConfigError,
   } = useMarketplace();
 
   const [email, setEmail] = useState(adminSettings.email || PRIMARY_ADMIN_EMAIL);
   const [password, setPassword] = useState('');
+  const [newRecoveryPassword, setNewRecoveryPassword] = useState('');
+  const [confirmRecoveryPassword, setConfirmRecoveryPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -187,6 +192,7 @@ function AdminSignInScreen() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    clearAuthCallbackError();
     setError('');
     setInfoMessage('');
     setSubmitting(true);
@@ -201,6 +207,7 @@ function AdminSignInScreen() {
   };
 
   const handleResetPassword = async () => {
+    clearAuthCallbackError();
     setError('');
     setInfoMessage('');
     const res = await sendPasswordReset(email);
@@ -208,6 +215,29 @@ function AdminSignInScreen() {
       setError(res.error);
     } else if (res.valid) {
       setInfoMessage('Password reset email sent if an admin account exists for that email.');
+    }
+  };
+
+  const handleCompleteRecovery = async (e: React.FormEvent) => {
+    e.preventDefault();
+    clearAuthCallbackError();
+    setError('');
+    if (newRecoveryPassword.length < 6) {
+      setError('New password must be at least 6 characters.');
+      return;
+    }
+    if (newRecoveryPassword !== confirmRecoveryPassword) {
+      setError('Passwords do not match.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await completePasswordRecovery(newRecoveryPassword);
+      if (!res.valid && res.error) {
+        setError(res.error);
+      }
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -266,82 +296,135 @@ function AdminSignInScreen() {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label
-                htmlFor="admin-login-email"
-                className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
-              >
-                Admin Email
-              </label>
-              <input
-                id="admin-login-email"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder={PRIMARY_ADMIN_EMAIL}
-                className="w-full h-11 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E]"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="admin-login-passcode"
-                className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
-              >
-                Admin Password
-              </label>
-              <div className="relative">
+          {passwordRecoveryMode ? (
+            <form onSubmit={handleCompleteRecovery} className="space-y-4">
+              <div>
+                <label
+                  htmlFor="admin-recovery-password"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  New Admin Password
+                </label>
                 <input
-                  id="admin-login-passcode"
-                  type={showPassword ? 'text' : 'password'}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter administrator password"
-                  className="w-full h-11 pl-3.5 pr-10 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E]"
+                  id="admin-recovery-password"
+                  type="password"
+                  value={newRecoveryPassword}
+                  onChange={(e) => setNewRecoveryPassword(e.target.value)}
+                  placeholder="At least 6 characters"
+                  className="w-full h-11 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E]"
                 />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="admin-recovery-confirm"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  Confirm Admin Password
+                </label>
+                <input
+                  id="admin-recovery-confirm"
+                  type="password"
+                  value={confirmRecoveryPassword}
+                  onChange={(e) => setConfirmRecoveryPassword(e.target.value)}
+                  placeholder="Repeat new password"
+                  className="w-full h-11 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E]"
+                />
+              </div>
+
+              {(error || authCallbackError) && (
+                <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+                  {error || authCallbackError}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full h-11 rounded-[10px] bg-[#7A1424] hover:bg-[#5E0E1B] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+              >
+                <Lock className="w-4 h-4" />
+                <span>{submitting ? 'Saving Password...' : 'Save New Admin Password'}</span>
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div>
+                <label
+                  htmlFor="admin-login-email"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  Admin Email
+                </label>
+                <input
+                  id="admin-login-email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder={PRIMARY_ADMIN_EMAIL}
+                  className="w-full h-11 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E]"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="admin-login-passcode"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  Admin Password
+                </label>
+                <div className="relative">
+                  <input
+                    id="admin-login-passcode"
+                    type={showPassword ? 'text' : 'password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Enter administrator password"
+                    className="w-full h-11 pl-3.5 pr-10 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? 'Hide admin password' : 'Show admin password'}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              {(error || authCallbackError) && (error || authCallbackError) !== supabaseConfigError && (
+                <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+                  {error || authCallbackError}
+                </p>
+              )}
+
+              {infoMessage && (
+                <p role="status" className="text-xs text-emerald-700 dark:text-emerald-400">
+                  {infoMessage}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full h-11 rounded-[10px] bg-[#7A1424] hover:bg-[#5E0E1B] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+              >
+                <Lock className="w-4 h-4" />
+                <span>{submitting ? 'Verifying Admin Role...' : 'Sign In to Admin Portal'}</span>
+              </button>
+
+              <div className="text-center">
                 <button
                   type="button"
-                  onClick={() => setShowPassword((v) => !v)}
-                  aria-label={showPassword ? 'Hide admin password' : 'Show admin password'}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                  onClick={handleResetPassword}
+                  className="text-xs text-slate-500 dark:text-slate-400 hover:text-[#7A1424] dark:hover:text-[#F8951E] cursor-pointer"
                 >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  Forgot or need to set password? Send reset email
                 </button>
               </div>
-            </div>
-
-            {error && error !== supabaseConfigError && (
-              <p role="alert" className="text-xs text-red-600 dark:text-red-400">
-                {error}
-              </p>
-            )}
-
-            {infoMessage && (
-              <p role="status" className="text-xs text-emerald-700 dark:text-emerald-400">
-                {infoMessage}
-              </p>
-            )}
-
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full h-11 rounded-[10px] bg-[#7A1424] hover:bg-[#5E0E1B] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
-            >
-              <Lock className="w-4 h-4" />
-              <span>{submitting ? 'Verifying Admin Role...' : 'Sign In to Admin Portal'}</span>
-            </button>
-
-            <div className="text-center">
-              <button
-                type="button"
-                onClick={handleResetPassword}
-                className="text-xs text-slate-500 dark:text-slate-400 hover:text-[#7A1424] dark:hover:text-[#F8951E] cursor-pointer"
-              >
-                Forgot or need to set password? Send reset email
-              </button>
-            </div>
-          </form>
+            </form>
+          )}
 
           <div className="pt-4 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
             Role verification runs server-side via Supabase Authentication &amp; <span className="font-mono">admin_roles</span>.

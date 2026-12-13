@@ -12,6 +12,21 @@ function normalizeBaseUrl(url: string): string {
   return url.trim().replace(/\/+$/, '');
 }
 
+function isLocalhostOrigin(origin: string): boolean {
+  try {
+    const parsed = new URL(origin);
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '0.0.0.0' ||
+      host === '[::1]'
+    );
+  } catch {
+    return true;
+  }
+}
+
 export function resolvePortalPath(path: string, portalMode: PortalMode): string {
   const clean = path.trim() || '/';
   if (portalMode === 'user') {
@@ -73,12 +88,57 @@ export function buildCrossPortalUrl(
   };
 }
 
+export function buildAuthRedirectUrl(
+  path: string,
+  portalMode: PortalMode,
+  currentOrigin?: string,
+  envConfig?: PortalEnvConfig
+): string {
+  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  const fallbackBase =
+    portalMode === 'admin'
+      ? normalizeBaseUrl(envConfig?.adminPortalUrl || DEFAULT_ADMIN_PORTAL_URL)
+      : normalizeBaseUrl(envConfig?.userPortalUrl || DEFAULT_USER_PORTAL_URL);
+
+  const origin =
+    currentOrigin && !isLocalhostOrigin(currentOrigin)
+      ? normalizeBaseUrl(currentOrigin)
+      : fallbackBase;
+
+  return `${origin}${cleanPath === '/' ? '' : cleanPath}`;
+}
+
+export function parseAuthCallbackUrl(search: string, hash: string): {
+  hasAuthTokens: boolean;
+  isRecovery: boolean;
+  errorMessage: string | null;
+} {
+  const searchParams = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+  const hashClean = hash.startsWith('#') ? hash.slice(1) : hash;
+  const hashParams = new URLSearchParams(hashClean);
+
+  const rawError =
+    searchParams.get('error_description') ||
+    hashParams.get('error_description') ||
+    searchParams.get('error') ||
+    hashParams.get('error');
+
+  const type = searchParams.get('type') || hashParams.get('type') || '';
+  const hasCode = searchParams.has('code');
+  const hasToken = hashParams.has('access_token') || searchParams.has('token_hash');
+
+  return {
+    hasAuthTokens: hasCode || hasToken || Boolean(rawError),
+    isRecovery: type.toLowerCase() === 'recovery',
+    errorMessage: rawError ? rawError.replace(/\+/g, ' ').trim() : null,
+  };
+}
+
 export function getEnvPortalConfig(): PortalEnvConfig {
   try {
-    const meta = import.meta as unknown as { env?: Record<string, string | undefined> };
     return {
-      userPortalUrl: meta.env?.VITE_USER_PORTAL_URL,
-      adminPortalUrl: meta.env?.VITE_ADMIN_PORTAL_URL,
+      userPortalUrl: import.meta.env?.VITE_USER_PORTAL_URL,
+      adminPortalUrl: import.meta.env?.VITE_ADMIN_PORTAL_URL,
     };
   } catch {
     return {};

@@ -6,7 +6,13 @@ import {
   INITIAL_POSTS,
   INITIAL_PRODUCTS,
 } from '../data/marketplaceData';
-import { isSupabaseConfigured, supabase, supabaseConfigError } from '../lib/supabase';
+import {
+  isSupabaseConfigured,
+  SUPABASE_URL,
+  supabase,
+  supabaseConfigError,
+} from '../lib/supabase';
+import { formatSupabaseErrorMessage } from '../utils/supabaseEnv';
 import {
   adminUpdateOrderPayoutRpc,
   checkIsCurrentUserAdmin,
@@ -75,8 +81,10 @@ import {
   validateAdminSignInInput,
 } from '../utils/admin';
 import {
+  buildAuthRedirectUrl,
   buildCrossPortalUrl,
   getEnvPortalConfig,
+  parseAuthCallbackUrl,
   resolvePortalPath,
   type PortalMode,
 } from '../utils/portal';
@@ -119,8 +127,13 @@ interface MarketplaceContextValue {
     email: string;
     password: string;
   }) => Promise<{ valid: boolean; needsConfirmation?: boolean; error?: string }>;
+  resendConfirmationEmail: (email: string) => Promise<{ valid: boolean; error?: string }>;
   signInWithGoogle: () => Promise<{ valid: boolean; error?: string }>;
   sendPasswordReset: (email: string) => Promise<{ valid: boolean; error?: string }>;
+  passwordRecoveryMode: boolean;
+  completePasswordRecovery: (newPassword: string) => Promise<{ valid: boolean; error?: string }>;
+  authCallbackError: string | null;
+  clearAuthCallbackError: () => void;
   signOut: () => Promise<void>;
   adminSession: AdminSession | null;
   adminSignIn: (email: string, password: string) => Promise<{ valid: boolean; error?: string }>;
@@ -260,6 +273,8 @@ export function MarketplaceProvider({
 
   const [isLoadingMarketplace, setIsLoadingMarketplace] = useState<boolean>(isSupabaseConfigured);
   const [supabaseSchemaWarning, setSupabaseSchemaWarning] = useState<string | null>(null);
+  const [passwordRecoveryMode, setPasswordRecoveryMode] = useState<boolean>(false);
+  const [authCallbackError, setAuthCallbackError] = useState<string | null>(null);
   const [user, setUser] = useState<UserSession | null>(null);
   const [adminSession, setAdminSession] = useState<AdminSession | null>(null);
 
@@ -343,7 +358,7 @@ export function MarketplaceProvider({
           setSupabaseSchemaWarning(
             publicData.schemaMissing
               ? "Supabase database tables are not set up yet (or schema cache needs reload). Run 202612070001_initial_schema.sql and 202612070002_seed_catalog.sql in Supabase SQL Editor, then run: NOTIFY pgrst, 'reload schema';"
-              : `Supabase sync warning: ${publicData.syncError}`
+              : `Supabase sync warning: ${formatSupabaseErrorMessage(publicData.syncError, SUPABASE_URL)}`
           );
         } else {
           setSupabaseSchemaWarning(null);
@@ -420,7 +435,9 @@ export function MarketplaceProvider({
       setProductsState((prev) => (prev.length > 0 ? prev : INITIAL_PRODUCTS));
       setPostsState((prev) => (prev.length > 0 ? prev : INITIAL_POSTS));
       setSupabaseSchemaWarning(
-        err instanceof Error ? err.message : 'Unable to reach Supabase marketplace tables.'
+        err instanceof Error
+          ? formatSupabaseErrorMessage(err, SUPABASE_URL)
+          : 'Unable to reach Supabase marketplace tables.'
       );
     } finally {
       setIsLoadingMarketplace(false);
@@ -428,6 +445,18 @@ export function MarketplaceProvider({
   }, []);
 
   useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const cb = parseAuthCallbackUrl(window.location.search, window.location.hash);
+      if (cb.errorMessage) {
+        setAuthCallbackError(cb.errorMessage);
+        notify(cb.errorMessage, 'error');
+        window.history.replaceState({}, '', window.location.pathname);
+        setCurrentPath(window.location.pathname);
+      } else if (cb.isRecovery) {
+        setPasswordRecoveryMode(true);
+      }
+    }
+
     if (!isSupabaseConfigured || !supabase) {
       setIsLoadingMarketplace(false);
       return;
@@ -435,7 +464,21 @@ export function MarketplaceProvider({
 
     void refreshMarketplaceData();
 
-    const { data: authSub } = supabase.auth.onAuthStateChange(() => {
+    const { data: authSub } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setPasswordRecoveryMode(true);
+      } else if (event === 'SIGNED_IN' && typeof window !== 'undefined') {
+        const cb = parseAuthCallbackUrl(window.location.search, window.location.hash);
+        if (cb.hasAuthTokens && !cb.errorMessage) {
+          window.history.replaceState({}, '', window.location.pathname);
+          setCurrentPath(window.location.pathname);
+          if (cb.isRecovery) {
+            setPasswordRecoveryMode(true);
+          } else {
+            notify('Email verified! You are now signed in.', 'success');
+          }
+        }
+      }
       void refreshMarketplaceData();
     });
 
@@ -447,7 +490,7 @@ export function MarketplaceProvider({
       authSub.subscription.unsubscribe();
       unsubscribeRealtime();
     };
-  }, [refreshMarketplaceData]);
+  }, [refreshMarketplaceData, notify]);
 
   const navigate = (to: string) => {
     const resolvedTo = resolvePortalPath(to, portalMode);
@@ -503,7 +546,7 @@ export function MarketplaceProvider({
     if (error || !data.user) {
       return {
         valid: false,
-        error: error?.message || 'Invalid email or password.',
+        error: error ? formatSupabaseErrorMessage(error, SUPABASE_URL) : 'Invalid email or password.',
       };
     }
 
@@ -528,6 +571,14 @@ export function MarketplaceProvider({
 
     const cleanName = input.name.trim();
     const cleanEmail = input.email.trim();
+    const currentOrigin = typeof window !== 'undefined' ? window.location.origin : undefined;
+    const redirectUrl = buildAuthRedirectUrl(
+      portalMode === 'admin' ? '/' : '/auth',
+      portalMode,
+      currentOrigin,
+      getEnvPortalConfig()
+    );
+
     const { data, error } = await supabase.auth.signUp({
       email: cleanEmail,
       password: input.password,
@@ -536,12 +587,19 @@ export function MarketplaceProvider({
           full_name: cleanName,
           name: cleanName,
         },
-        emailRedirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
+        emailRedirectTo: redirectUrl,
       },
     });
 
     if (error) {
-      return { valid: false, error: error.message };
+      return { valid: false, error: formatSupabaseErrorMessage(error, SUPABASE_URL) };
+    }
+
+    if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+      return {
+        valid: false,
+        error: 'An account with this email already exists. Try signing in or resetting your password.',
+      };
     }
 
     if (data.session) {
@@ -554,6 +612,44 @@ export function MarketplaceProvider({
     return { valid: true, needsConfirmation: true };
   };
 
+  const resendConfirmationEmail = async (email: string) => {
+    if (!isSupabaseConfigured || !supabase) {
+      return {
+        valid: false,
+        error:
+          supabaseConfigError ||
+          'Supabase environment variables are not configured in this environment.',
+      };
+    }
+    const cleanEmail = email.trim();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      return { valid: false, error: 'Enter your email address first.' };
+    }
+
+    const currentOrigin = typeof window !== 'undefined' ? window.location.origin : undefined;
+    const redirectUrl = buildAuthRedirectUrl(
+      portalMode === 'admin' ? '/' : '/auth',
+      portalMode,
+      currentOrigin,
+      getEnvPortalConfig()
+    );
+
+    const { error } = await supabase.auth.resend({
+      type: 'signup',
+      email: cleanEmail,
+      options: {
+        emailRedirectTo: redirectUrl,
+      },
+    });
+
+    if (error) {
+      return { valid: false, error: formatSupabaseErrorMessage(error, SUPABASE_URL) };
+    }
+
+    notify('Verification link re-sent. Check your inbox or spam folder.', 'success');
+    return { valid: true };
+  };
+
   const signInWithGoogle = async () => {
     if (!isSupabaseConfigured || !supabase) {
       return {
@@ -564,11 +660,18 @@ export function MarketplaceProvider({
       };
     }
 
+    const currentOrigin = typeof window !== 'undefined' ? window.location.origin : undefined;
+    const redirectUrl = buildAuthRedirectUrl(
+      portalMode === 'admin' ? '/' : '/profile',
+      portalMode,
+      currentOrigin,
+      getEnvPortalConfig()
+    );
+
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
-        redirectTo:
-          typeof window !== 'undefined' ? `${window.location.origin}/profile` : undefined,
+        redirectTo: redirectUrl,
       },
     });
 
@@ -593,15 +696,51 @@ export function MarketplaceProvider({
       return { valid: false, error: 'Enter your account email first to reset password.' };
     }
 
+    const currentOrigin = typeof window !== 'undefined' ? window.location.origin : undefined;
+    const redirectUrl = buildAuthRedirectUrl(
+      portalMode === 'admin' ? '/' : '/auth',
+      portalMode,
+      currentOrigin,
+      getEnvPortalConfig()
+    );
+
     const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
-      redirectTo: typeof window !== 'undefined' ? `${window.location.origin}/auth` : undefined,
+      redirectTo: redirectUrl,
     });
 
     if (error) {
-      return { valid: false, error: error.message };
+      return { valid: false, error: formatSupabaseErrorMessage(error, SUPABASE_URL) };
     }
     notify('Password reset instructions sent if the account exists.', 'info');
     return { valid: true };
+  };
+
+  const completePasswordRecovery = async (newPassword: string) => {
+    if (!isSupabaseConfigured || !supabase) {
+      return {
+        valid: false,
+        error:
+          supabaseConfigError ||
+          'Supabase environment variables are not configured in this environment.',
+      };
+    }
+    if (newPassword.length < 6) {
+      return { valid: false, error: 'Password must be at least 6 characters.' };
+    }
+
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    if (error) {
+      return { valid: false, error: error.message };
+    }
+
+    setPasswordRecoveryMode(false);
+    await refreshMarketplaceData();
+    notify('Password updated successfully!', 'success');
+    return { valid: true };
+  };
+
+  const clearAuthCallbackError = () => {
+    setAuthCallbackError(null);
   };
 
   const signOut = async () => {
@@ -640,7 +779,9 @@ export function MarketplaceProvider({
     if (error || !data.user) {
       return {
         valid: false,
-        error: error?.message || 'Invalid administrator email or password.',
+        error: error
+          ? formatSupabaseErrorMessage(error, SUPABASE_URL)
+          : 'Invalid administrator email or password.',
       };
     }
 
@@ -1616,8 +1757,13 @@ export function MarketplaceProvider({
         user,
         signIn,
         signUp,
+        resendConfirmationEmail,
         signInWithGoogle,
         sendPasswordReset,
+        passwordRecoveryMode,
+        completePasswordRecovery,
+        authCallbackError,
+        clearAuthCallbackError,
         signOut,
         adminSession,
         adminSignIn,

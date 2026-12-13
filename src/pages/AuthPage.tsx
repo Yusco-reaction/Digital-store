@@ -1,5 +1,5 @@
 import { Eye, EyeOff, Lock, Mail, User } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { BrandLogo } from '../components/BrandLogo';
 import { useMarketplace } from '../context/MarketplaceContext';
 
@@ -7,11 +7,16 @@ export function AuthPage() {
   const {
     currentPath,
     navigate,
+    user,
     signIn,
     signUp,
+    resendConfirmationEmail,
     signInWithGoogle,
     sendPasswordReset,
-    supabaseConfigured,
+    passwordRecoveryMode,
+    completePasswordRecovery,
+    authCallbackError,
+    clearAuthCallbackError,
     supabaseConfigError,
   } = useMarketplace();
 
@@ -27,14 +32,28 @@ export function AuthPage() {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [newRecoveryPassword, setNewRecoveryPassword] = useState('');
+  const [confirmRecoveryPassword, setConfirmRecoveryPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [infoMessage, setInfoMessage] = useState('');
+  const [canResendVerification, setCanResendVerification] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (user && !passwordRecoveryMode) {
+      navigate(nextPath);
+    }
+  }, [user, passwordRecoveryMode, navigate, nextPath]);
+
+  const displayedError = error || authCallbackError || '';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    clearAuthCallbackError();
     setInfoMessage('');
+    setCanResendVerification(false);
+
     if (!email.trim() || !email.includes('@')) {
       setError('Please enter a valid email address.');
       return;
@@ -54,7 +73,11 @@ export function AuthPage() {
       if (mode === 'signin') {
         const res = await signIn(email.trim(), password);
         if (!res.valid) {
-          setError(res.error || 'Sign in failed.');
+          const msg = res.error || 'Sign in failed.';
+          setError(msg);
+          if (msg.toLowerCase().includes('confirm')) {
+            setCanResendVerification(true);
+          }
           return;
         }
         navigate(nextPath);
@@ -72,6 +95,7 @@ export function AuthPage() {
           setInfoMessage(
             'Account created! Check your email inbox and click the verification link before signing in.'
           );
+          setCanResendVerification(true);
           setMode('signin');
           return;
         }
@@ -82,7 +106,25 @@ export function AuthPage() {
     }
   };
 
+  const handleResendVerification = async () => {
+    clearAuthCallbackError();
+    setError('');
+    setInfoMessage('');
+    setSubmitting(true);
+    try {
+      const res = await resendConfirmationEmail(email);
+      if (!res.valid && res.error) {
+        setError(res.error);
+      } else if (res.valid) {
+        setInfoMessage('A fresh verification link was sent to your email.');
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleGoogleContinue = async () => {
+    clearAuthCallbackError();
     setError('');
     setInfoMessage('');
     setSubmitting(true);
@@ -97,6 +139,7 @@ export function AuthPage() {
   };
 
   const handleForgotPassword = async () => {
+    clearAuthCallbackError();
     setError('');
     setInfoMessage('');
     const res = await sendPasswordReset(email);
@@ -106,6 +149,100 @@ export function AuthPage() {
       setInfoMessage('Password reset instructions sent if an account matches that email.');
     }
   };
+
+  const handleCompleteRecovery = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setInfoMessage('');
+    if (newRecoveryPassword.length < 6) {
+      setError('New password must be at least 6 characters.');
+      return;
+    }
+    if (newRecoveryPassword !== confirmRecoveryPassword) {
+      setError('Passwords do not match.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await completePasswordRecovery(newRecoveryPassword);
+      if (!res.valid && res.error) {
+        setError(res.error);
+        return;
+      }
+      navigate(nextPath);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (passwordRecoveryMode) {
+    return (
+      <main className="min-h-[calc(100vh-14rem)] flex flex-col items-center justify-center px-4 py-12">
+        <div className="mb-6">
+          <BrandLogo size="lg" />
+        </div>
+
+        <div className="w-full max-w-md bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-800 rounded-2xl p-6 sm:p-7 shadow-sm space-y-5">
+          <div>
+            <h1 className="text-lg font-bold text-[#21252C] dark:text-white">Set New Password</h1>
+            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+              Enter your new password below to finish resetting your Ibnstore account.
+            </p>
+          </div>
+
+          <form onSubmit={handleCompleteRecovery} className="space-y-4">
+            <div>
+              <label
+                htmlFor="recovery-new-password"
+                className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                New Password
+              </label>
+              <input
+                id="recovery-new-password"
+                type="password"
+                value={newRecoveryPassword}
+                onChange={(e) => setNewRecoveryPassword(e.target.value)}
+                placeholder="At least 6 characters"
+                className="w-full h-11 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E]"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="recovery-confirm-password"
+                className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                Confirm New Password
+              </label>
+              <input
+                id="recovery-confirm-password"
+                type="password"
+                value={confirmRecoveryPassword}
+                onChange={(e) => setConfirmRecoveryPassword(e.target.value)}
+                placeholder="Repeat new password"
+                className="w-full h-11 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E]"
+              />
+            </div>
+
+            {displayedError && (
+              <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+                {displayedError}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="w-full py-3 rounded-[10px] bg-[#7A1424] hover:bg-[#5E0E1B] text-white text-sm font-semibold transition-colors disabled:opacity-60 cursor-pointer"
+            >
+              {submitting ? 'Updating Password...' : 'Save New Password'}
+            </button>
+          </form>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="min-h-[calc(100vh-14rem)] flex flex-col items-center justify-center px-4 py-12">
@@ -129,6 +266,7 @@ export function AuthPage() {
             type="button"
             onClick={() => {
               setMode('signin');
+              clearAuthCallbackError();
               setError('');
               setInfoMessage('');
             }}
@@ -144,6 +282,7 @@ export function AuthPage() {
             type="button"
             onClick={() => {
               setMode('signup');
+              clearAuthCallbackError();
               setError('');
               setInfoMessage('');
             }}
@@ -251,9 +390,9 @@ export function AuthPage() {
             </div>
           </div>
 
-          {error && error !== supabaseConfigError && (
+          {displayedError && displayedError !== supabaseConfigError && (
             <p role="alert" className="text-xs text-red-600 dark:text-red-400">
-              {error}
+              {displayedError}
             </p>
           )}
 
@@ -261,6 +400,17 @@ export function AuthPage() {
             <p role="status" className="text-xs text-emerald-700 dark:text-emerald-400">
               {infoMessage}
             </p>
+          )}
+
+          {canResendVerification && email.includes('@') && (
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={handleResendVerification}
+              className="w-full py-2 px-3 rounded-xl border border-[#7A1424]/30 dark:border-[#F8951E]/40 text-xs font-semibold text-[#7A1424] dark:text-[#F8951E] hover:bg-[#7A1424]/5 transition-colors disabled:opacity-60 cursor-pointer"
+            >
+              Resend Verification Email
+            </button>
           )}
 
           <button
