@@ -169,6 +169,7 @@ function PayoutStatusLabel({ status }: { status: PayoutStatus }) {
 function AdminSignInScreen() {
   const {
     adminSignIn,
+    sendPasswordReset,
     adminSettings,
     theme,
     toggleTheme,
@@ -182,10 +183,12 @@ function AdminSignInScreen() {
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [infoMessage, setInfoMessage] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setInfoMessage('');
     setSubmitting(true);
     try {
       const res = await adminSignIn(email, password);
@@ -194,6 +197,17 @@ function AdminSignInScreen() {
       }
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleResetPassword = async () => {
+    setError('');
+    setInfoMessage('');
+    const res = await sendPasswordReset(email);
+    if (!res.valid && res.error) {
+      setError(res.error);
+    } else if (res.valid) {
+      setInfoMessage('Password reset email sent if an admin account exists for that email.');
     }
   };
 
@@ -243,7 +257,7 @@ function AdminSignInScreen() {
             </p>
           </div>
 
-          {!supabaseConfigured && supabaseConfigError && (
+          {supabaseConfigError && (
             <div
               role="status"
               className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 text-xs text-amber-800 dark:text-amber-300"
@@ -303,6 +317,12 @@ function AdminSignInScreen() {
               </p>
             )}
 
+            {infoMessage && (
+              <p role="status" className="text-xs text-emerald-700 dark:text-emerald-400">
+                {infoMessage}
+              </p>
+            )}
+
             <button
               type="submit"
               disabled={submitting}
@@ -311,6 +331,16 @@ function AdminSignInScreen() {
               <Lock className="w-4 h-4" />
               <span>{submitting ? 'Verifying Admin Role...' : 'Sign In to Admin Portal'}</span>
             </button>
+
+            <div className="text-center">
+              <button
+                type="button"
+                onClick={handleResetPassword}
+                className="text-xs text-slate-500 dark:text-slate-400 hover:text-[#7A1424] dark:hover:text-[#F8951E] cursor-pointer"
+              >
+                Forgot or need to set password? Send reset email
+              </button>
+            </div>
           </form>
 
           <div className="pt-4 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">

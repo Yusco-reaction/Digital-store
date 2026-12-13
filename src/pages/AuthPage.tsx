@@ -114,7 +114,7 @@ export function AuthPage() {
       </div>
 
       <div className="w-full max-w-md bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-800 rounded-2xl p-6 sm:p-7 shadow-sm space-y-5">
-        {!supabaseConfigured && supabaseConfigError && (
+        {supabaseConfigError && (
           <div
             role="status"
             className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 text-xs text-amber-800 dark:text-amber-300"

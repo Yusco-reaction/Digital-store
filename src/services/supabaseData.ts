@@ -49,6 +49,8 @@ export interface MarketplacePublicSnapshot {
   carouselSlides: CarouselSlide[];
   siteContent: SiteContentConfig;
   adminSettings: AdminSettingsConfig;
+  schemaMissing?: boolean;
+  syncError?: string;
 }
 
 export interface UserPrivateSnapshot {
@@ -71,17 +73,40 @@ function sanitizeFilename(name: string): string {
   return name.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'file';
 }
 
+export function isSchemaNotReadyError(
+  error: { code?: string; message?: string } | null | undefined
+): boolean {
+  if (!error) return false;
+  const code = String(error.code ?? '').toUpperCase();
+  const msg = String(error.message ?? '').toLowerCase();
+  return (
+    code === 'PGRST205' ||
+    code === 'PGRST202' ||
+    code === '42P01' ||
+    code === '42883' ||
+    msg.includes('schema cache') ||
+    (msg.includes('relation') && msg.includes('does not exist'))
+  );
+}
+
 export async function checkIsCurrentUserAdmin(): Promise<{
   isAdmin: boolean;
   displayName?: string;
   roleLabel?: string;
+  schemaMissing?: boolean;
 }> {
   if (!supabase) return { isAdmin: false };
   const { data: userData } = await supabase.auth.getUser();
   if (!userData.user) return { isAdmin: false };
 
   const { data: isAdminRpc, error: rpcError } = await supabase.rpc('is_admin');
-  if (rpcError || !isAdminRpc) {
+  if (rpcError) {
+    return {
+      isAdmin: false,
+      schemaMissing: isSchemaNotReadyError(rpcError),
+    };
+  }
+  if (!isAdminRpc) {
     return { isAdmin: false };
   }
 
@@ -125,21 +150,26 @@ export async function fetchMarketplacePublicSnapshot(): Promise<MarketplacePubli
     supabase.from('site_settings').select('*').eq('id', 'default').maybeSingle(),
   ]);
 
-  if (
+  const firstError =
     creatorsRes.error ||
     productsRes.error ||
     commentsRes.error ||
     postsRes.error ||
-    slidesRes.error
-  ) {
-    throw new Error(
-      creatorsRes.error?.message ||
-        productsRes.error?.message ||
-        commentsRes.error?.message ||
-        postsRes.error?.message ||
-        slidesRes.error?.message ||
-        'Failed to load marketplace data from Supabase.'
-    );
+    slidesRes.error ||
+    settingsRes.error;
+
+  if (firstError) {
+    const { siteContent, adminSettings } = mapDbSiteSettings(null);
+    return {
+      creators: [],
+      products: [],
+      posts: [],
+      carouselSlides: [],
+      siteContent,
+      adminSettings,
+      schemaMissing: isSchemaNotReadyError(firstError),
+      syncError: firstError.message,
+    };
   }
 
   const commentsByProduct = buildNestedCommentsByProduct(
@@ -162,6 +192,7 @@ export async function fetchMarketplacePublicSnapshot(): Promise<MarketplacePubli
     carouselSlides,
     siteContent,
     adminSettings,
+    schemaMissing: false,
   };
 }
 

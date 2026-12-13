@@ -259,6 +259,7 @@ export function MarketplaceProvider({
   });
 
   const [isLoadingMarketplace, setIsLoadingMarketplace] = useState<boolean>(isSupabaseConfigured);
+  const [supabaseSchemaWarning, setSupabaseSchemaWarning] = useState<string | null>(null);
   const [user, setUser] = useState<UserSession | null>(null);
   const [adminSession, setAdminSession] = useState<AdminSession | null>(null);
 
@@ -335,20 +336,32 @@ export function MarketplaceProvider({
     try {
       const publicData = await fetchMarketplacePublicSnapshot();
       if (publicData) {
-        setCreatorsState(publicData.creators);
-        setProductsState(publicData.products);
-        setPostsState(publicData.posts);
-        setStoredCarouselSlides(
-          publicData.carouselSlides.length > 0 ? publicData.carouselSlides : null
-        );
-        setSiteContent(publicData.siteContent);
-        setAdminSettings(publicData.adminSettings);
+        if (publicData.schemaMissing || publicData.syncError) {
+          setCreatorsState((prev) => (prev.length > 0 ? prev : INITIAL_CREATORS));
+          setProductsState((prev) => (prev.length > 0 ? prev : INITIAL_PRODUCTS));
+          setPostsState((prev) => (prev.length > 0 ? prev : INITIAL_POSTS));
+          setSupabaseSchemaWarning(
+            publicData.schemaMissing
+              ? "Supabase database tables are not set up yet (or schema cache needs reload). Run 202612070001_initial_schema.sql and 202612070002_seed_catalog.sql in Supabase SQL Editor, then run: NOTIFY pgrst, 'reload schema';"
+              : `Supabase sync warning: ${publicData.syncError}`
+          );
+        } else {
+          setSupabaseSchemaWarning(null);
+          setCreatorsState(publicData.creators);
+          setProductsState(publicData.products);
+          setPostsState(publicData.posts);
+          setStoredCarouselSlides(
+            publicData.carouselSlides.length > 0 ? publicData.carouselSlides : null
+          );
+          setSiteContent(publicData.siteContent);
+          setAdminSettings(publicData.adminSettings);
+        }
       }
 
       const { data: sessionData } = await supabase.auth.getSession();
       const authUser = sessionData.session?.user;
 
-      if (authUser) {
+      if (authUser && !publicData?.schemaMissing) {
         const [privateData, adminCheck] = await Promise.all([
           fetchAuthenticatedUserData(authUser.id),
           checkIsCurrentUserAdmin(),
@@ -398,12 +411,17 @@ export function MarketplaceProvider({
         setUnlockedIds([]);
         setSavedIds([]);
         setFollowedHandles([]);
-        setCreatorRequests([]);
+        setCreatorRequests(publicData?.schemaMissing ? INITIAL_CREATOR_REQUESTS : []);
         setDirectMessages([]);
-        setOrders([]);
+        setOrders(publicData?.schemaMissing ? INITIAL_ORDERS : []);
       }
     } catch (err) {
-      console.error('Supabase sync error:', err);
+      setCreatorsState((prev) => (prev.length > 0 ? prev : INITIAL_CREATORS));
+      setProductsState((prev) => (prev.length > 0 ? prev : INITIAL_PRODUCTS));
+      setPostsState((prev) => (prev.length > 0 ? prev : INITIAL_POSTS));
+      setSupabaseSchemaWarning(
+        err instanceof Error ? err.message : 'Unable to reach Supabase marketplace tables.'
+      );
     } finally {
       setIsLoadingMarketplace(false);
     }
@@ -627,6 +645,14 @@ export function MarketplaceProvider({
     }
 
     const adminCheck = await checkIsCurrentUserAdmin();
+    if (adminCheck.schemaMissing) {
+      await supabase.auth.signOut();
+      return {
+        valid: false,
+        error:
+          "Database tables/functions are not set up yet. Run 202612070001_initial_schema.sql in Supabase SQL Editor, then run: NOTIFY pgrst, 'reload schema';",
+      };
+    }
     if (!adminCheck.isAdmin) {
       await supabase.auth.signOut();
       return {
@@ -1578,7 +1604,7 @@ export function MarketplaceProvider({
         portalMode,
         navigateToPortal,
         supabaseConfigured: isSupabaseConfigured,
-        supabaseConfigError,
+        supabaseConfigError: supabaseConfigError ?? supabaseSchemaWarning,
         isLoadingMarketplace,
         refreshMarketplaceData,
         currentPath,
