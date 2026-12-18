@@ -20,6 +20,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { MobileMoneyModal } from '../components/MobileMoneyModal';
 import { ProductCover } from '../components/ProductCover';
 import { useMarketplace } from '../context/MarketplaceContext';
+import { isValidExternalUrl } from '../utils/admin';
 import {
   canAccessFreeProduct,
   formatPriceTzs,
@@ -237,7 +238,8 @@ export function ProductDetailPage({ productId }: { productId: string }) {
                   {product.deliveredContent.summary}
                 </p>
 
-                {product.deliveredContent.externalUrl && (
+                {product.deliveredContent.externalUrl &&
+                  isValidExternalUrl(product.deliveredContent.externalUrl) && (
                   <div className="space-y-1.5">
                     <a
                       href={product.deliveredContent.externalUrl}

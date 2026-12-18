@@ -1,3 +1,5 @@
+import { isSafeHttpUrl, sanitizeInternalRedirectPath } from './security';
+
 export type PortalMode = 'user' | 'admin' | 'combined';
 
 export const DEFAULT_USER_PORTAL_URL = 'https://ibn-store-user.onrender.com';
@@ -28,15 +30,15 @@ function isLocalhostOrigin(origin: string): boolean {
 }
 
 export function resolvePortalPath(path: string, portalMode: PortalMode): string {
-  const clean = path.trim() || '/';
+  const clean = sanitizeInternalRedirectPath(path, '/');
   if (portalMode === 'user') {
     if (clean === '/store') return '/';
-    return clean.startsWith('/') ? clean : `/${clean}`;
+    return clean;
   }
   if (portalMode === 'admin') {
     return '/';
   }
-  return clean.startsWith('/') ? clean : `/${clean}`;
+  return clean;
 }
 
 export function isAdminRoutePath(pathname: string): boolean {
@@ -56,7 +58,7 @@ export function buildCrossPortalUrl(
   portalMode: PortalMode,
   envConfig?: PortalEnvConfig
 ): { external: boolean; url: string } {
-  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  const cleanPath = sanitizeInternalRedirectPath(path, '/');
 
   if (portalMode === 'combined') {
     if (targetPortal === 'admin') {
@@ -66,7 +68,9 @@ export function buildCrossPortalUrl(
   }
 
   if (portalMode === 'admin' && targetPortal === 'user') {
-    const base = normalizeBaseUrl(envConfig?.userPortalUrl || DEFAULT_USER_PORTAL_URL);
+    const rawUserUrl = normalizeBaseUrl(envConfig?.userPortalUrl || '');
+    const base =
+      rawUserUrl && isSafeHttpUrl(rawUserUrl) ? rawUserUrl : DEFAULT_USER_PORTAL_URL;
     const normalizedPath = cleanPath === '/store' ? '/' : cleanPath;
     return {
       external: true,
@@ -75,7 +79,9 @@ export function buildCrossPortalUrl(
   }
 
   if (portalMode === 'user' && targetPortal === 'admin') {
-    const base = normalizeBaseUrl(envConfig?.adminPortalUrl || DEFAULT_ADMIN_PORTAL_URL);
+    const rawAdminUrl = normalizeBaseUrl(envConfig?.adminPortalUrl || '');
+    const base =
+      rawAdminUrl && isSafeHttpUrl(rawAdminUrl) ? rawAdminUrl : DEFAULT_ADMIN_PORTAL_URL;
     return {
       external: true,
       url: `${base}${cleanPath === '/' ? '' : cleanPath}`,

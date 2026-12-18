@@ -23,10 +23,12 @@ import {
   LISTING_KIND_OPTIONS,
   validateNewListing,
 } from '../utils/marketplace';
+import { generateSecureId, validateProductUploadFile } from '../utils/security';
 
 export function SellerStudioPage() {
   const {
     user,
+    creators,
     navigate,
     categories,
     publishProduct,
@@ -194,7 +196,10 @@ export function SellerStudioPage() {
     );
   }
 
-  const creatorHandle = deriveUserHandle(user.email);
+  const matchedCreator = creators.find(
+    (c) => c.email && c.email.toLowerCase() === user.email.toLowerCase()
+  );
+  const creatorHandle = matchedCreator?.handle ?? deriveUserHandle(user.email);
 
   const handleSubmitProduct = (e: React.FormEvent) => {
     e.preventDefault();
@@ -218,10 +223,12 @@ export function SellerStudioPage() {
     }
 
     setErrors({});
-    const newProductId = `${title
+    const slugPart = title
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '')}-${Date.now().toString(36)}`;
+      .replace(/^-|-$/g, '')
+      .slice(0, 48);
+    const newProductId = `${slugPart || 'listing'}-${generateSecureId('p').slice(2, 10)}`;
 
     const cleanExternal = externalUrl.trim();
     const deliveryFiles: DeliveredFile[] =
@@ -308,7 +315,7 @@ export function SellerStudioPage() {
     setPostErrors({});
     const now = new Date().toISOString().slice(0, 10);
     const newPost: MarketplacePost = {
-      id: `post-${Date.now().toString(36)}`,
+      id: generateSecureId('post'),
       title: postTitle.trim(),
       category: postCategory,
       authorHandle: creatorHandle,
@@ -516,11 +523,20 @@ export function SellerStudioPage() {
                 <input
                   type="file"
                   multiple
+                  accept=".pdf,.zip,.rar,.7z,.png,.jpg,.jpeg,.webp,.gif,.mp4,.mp3,.wav,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.apk,.txt,.csv,.epub"
                   onChange={async (e) => {
                     const list = e.target.files;
                     if (!list) return;
-                    const tempId = `studio-${Date.now().toString(36)}`;
+                    const tempId = generateSecureId('studio');
                     for (const file of Array.from(list)) {
+                      const fileCheck = await validateProductUploadFile(file);
+                      if (!fileCheck.valid) {
+                        setErrors((prev) => ({
+                          ...prev,
+                          externalUrl: fileCheck.error || 'Invalid product file.',
+                        }));
+                        continue;
+                      }
                       const size = formatFileSize(file.size);
                       const format = extractFileFormat(file.name);
                       if (isSupabaseConfigured) {
@@ -546,7 +562,7 @@ export function SellerStudioPage() {
                               err instanceof Error ? err.message : 'File upload failed.',
                           }));
                         }
-                      } else {
+                      } else if (file.size <= 2 * 1024 * 1024) {
                         const reader = new FileReader();
                         reader.onload = () => {
                           if (typeof reader.result === 'string') {
@@ -562,6 +578,12 @@ export function SellerStudioPage() {
                           }
                         };
                         reader.readAsDataURL(file);
+                      } else {
+                        const objectUrl = URL.createObjectURL(file);
+                        setUploadedFiles((prev) => [
+                          ...prev,
+                          { name: file.name, size, format, dataUrl: objectUrl },
+                        ]);
                       }
                     }
                   }}

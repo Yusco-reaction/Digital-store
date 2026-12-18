@@ -14,8 +14,11 @@ import {
 import { useMemo, useRef, useState } from 'react';
 import { ProductCard } from '../components/ProductCard';
 import { useMarketplace } from '../context/MarketplaceContext';
+import { isSupabaseConfigured } from '../lib/supabase';
+import { uploadUserAvatar } from '../services/supabaseData';
 import { deriveUserHandle, validateCreatorRequestForm } from '../utils/account';
 import { isServiceListingKind } from '../utils/marketplace';
+import { isSafePublicAssetUrl, validateImageUploadFile } from '../utils/security';
 
 export function ProfilePage() {
   const {
@@ -102,13 +105,31 @@ export function ProfilePage() {
 
   const followersCount = creatorProfile?.followersCount ?? 0;
 
-  const handleAvatarUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+    const check = await validateImageUploadFile(file);
+    if (!check.valid) {
+      notify(check.error || 'Unsupported image file.', 'error');
+      return;
+    }
+    if (isSupabaseConfigured) {
+      try {
+        const publicUrl = await uploadUserAvatar(file, user.id);
+        if (publicUrl && isSafePublicAssetUrl(publicUrl)) {
+          await updateUserAccount({ avatarDataUrl: publicUrl });
+          return;
+        }
+      } catch {
+        notify('Unable to upload profile photo.', 'error');
+        return;
+      }
+    }
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        updateUserAccount({ avatarDataUrl: reader.result });
+      if (typeof reader.result === 'string' && isSafePublicAssetUrl(reader.result)) {
+        void updateUserAccount({ avatarDataUrl: reader.result });
       }
     };
     reader.readAsDataURL(file);
@@ -150,7 +171,7 @@ export function ProfilePage() {
             {/* Avatar with Camera Button */}
             <div className="relative shrink-0">
               <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-center overflow-hidden">
-                {user.avatarDataUrl ? (
+                {user.avatarDataUrl && isSafePublicAssetUrl(user.avatarDataUrl) ? (
                   <img
                     src={user.avatarDataUrl}
                     alt={user.name}
@@ -163,8 +184,8 @@ export function ProfilePage() {
               <input
                 ref={avatarInputRef}
                 type="file"
-                accept="image/*"
-                onChange={handleAvatarUpload}
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                onChange={(e) => void handleAvatarUpload(e)}
                 className="hidden"
                 aria-label="Upload profile photo"
               />

@@ -50,12 +50,87 @@ export const supabaseConfigError = isSupabaseConfigured
         : 'Supabase URL is missing or invalid. Set VITE_SUPABASE_URL to https://ueknctulphuprokpmlla.supabase.co.'
     : 'Supabase publishable key is missing. Add VITE_SUPABASE_PUBLISHABLE_KEY (or SUPABASE_ANON_KEY) in Secrets / Environment Variables to enable sign in.';
 
+/**
+ * In-memory token storage adapter:
+ * - Access & refresh JWTs remain strictly in JS memory and are NEVER persisted to
+ *   localStorage or sessionStorage (mitigating XSS token theft).
+ * - Only short-lived PKCE `-code-verifier` keys are bridged through sessionStorage
+ *   across OAuth redirects and immediately cleared once read or removed.
+ */
+function createSecureAuthStorage() {
+  const memoryTokens = new Map<string, string>();
+
+  const purgeLegacyBrowserTokens = () => {
+    if (typeof window === 'undefined') return;
+    for (const store of [window.localStorage, window.sessionStorage]) {
+      try {
+        const keysToDelete: string[] = [];
+        for (let i = 0; i < store.length; i += 1) {
+          const k = store.key(i);
+          if (k && /^sb-.*-auth-token/.test(k)) {
+            keysToDelete.push(k);
+          }
+        }
+        for (const k of keysToDelete) {
+          store.removeItem(k);
+        }
+      } catch {
+        // Ignore storage access errors in restricted frames
+      }
+    }
+  };
+
+  purgeLegacyBrowserTokens();
+
+  const isPkceVerifierKey = (key: string) => key.endsWith('-code-verifier');
+
+  return {
+    getItem(key: string): string | null {
+      const memValue = memoryTokens.get(key);
+      if (memValue !== undefined) {
+        return memValue;
+      }
+      if (typeof window !== 'undefined' && isPkceVerifierKey(key)) {
+        try {
+          return window.sessionStorage.getItem(key);
+        } catch {
+          return null;
+        }
+      }
+      return null;
+    },
+    setItem(key: string, value: string): void {
+      memoryTokens.set(key, value);
+      if (typeof window !== 'undefined' && isPkceVerifierKey(key)) {
+        try {
+          window.sessionStorage.setItem(key, value);
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
+    },
+    removeItem(key: string): void {
+      memoryTokens.delete(key);
+      if (typeof window !== 'undefined') {
+        try {
+          window.sessionStorage.removeItem(key);
+          window.localStorage.removeItem(key);
+        } catch {
+          // Ignore storage errors
+        }
+      }
+    },
+  };
+}
+
 export const supabase: SupabaseClient | null = isSupabaseConfigured
   ? createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
       auth: {
+        flowType: 'pkce',
         persistSession: true,
         autoRefreshToken: true,
         detectSessionInUrl: true,
+        storage: createSecureAuthStorage(),
       },
     })
   : null;

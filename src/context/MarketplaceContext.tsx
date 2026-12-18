@@ -27,6 +27,7 @@ import {
   fetchAdminSnapshot,
   fetchAuthenticatedUserData,
   fetchMarketplacePublicSnapshot,
+  getAdminMfaStatus,
   incrementProductViewsRpc,
   insertCategoryRow,
   insertCommentRow,
@@ -49,6 +50,7 @@ import {
   upsertPostRow,
   upsertProductRow,
   upsertProfileRow,
+  verifyAdminTotpCode,
 } from '../services/supabaseData';
 import type {
   AdminOrder,
@@ -98,6 +100,12 @@ import {
   slugifyCategoryName,
 } from '../utils/marketplace';
 import { DEFAULT_SITE_CONTENT, normalizeSiteContent } from '../utils/siteContent';
+import {
+  consumeRateLimit,
+  generateSecureId,
+  resetRateLimit,
+  validateStrongPassword,
+} from '../utils/security';
 
 interface ToastItem {
   id: string;
@@ -145,7 +153,10 @@ interface MarketplaceContextValue {
   clearAuthCallbackError: () => void;
   signOut: () => Promise<void>;
   adminSession: AdminSession | null;
+  adminMfaChallenge: { factorId: string; email: string } | null;
   adminSignIn: (email: string, password: string) => Promise<{ valid: boolean; error?: string }>;
+  verifyAdminMfa: (code: string) => Promise<{ valid: boolean; error?: string }>;
+  cancelAdminMfa: () => Promise<void>;
   adminSignOut: () => Promise<void>;
   creators: Creator[];
   creatorsByHandle: Record<string, Creator>;
@@ -289,6 +300,10 @@ export function MarketplaceProvider({
   const [authCallbackError, setAuthCallbackError] = useState<string | null>(null);
   const [user, setUser] = useState<UserSession | null>(null);
   const [adminSession, setAdminSession] = useState<AdminSession | null>(null);
+  const [adminMfaChallenge, setAdminMfaChallenge] = useState<{
+    factorId: string;
+    email: string;
+  } | null>(null);
 
   const [creatorsState, setCreatorsState] = useState<Creator[]>(() =>
     isSupabaseConfigured ? [] : INITIAL_CREATORS
@@ -322,7 +337,7 @@ export function MarketplaceProvider({
   const [adminChatOpen, setAdminChatOpen] = useState(false);
 
   const notify = useCallback((message: string, tone: ToastItem['tone'] = 'info') => {
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const id = generateSecureId('toast');
     setToasts((prev) => [...prev, { id, message, tone }]);
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -372,7 +387,9 @@ export function MarketplaceProvider({
           setPostsState((prev) => (prev.length > 0 ? prev : INITIAL_POSTS));
           setSupabaseSchemaWarning(
             publicData.schemaMissing
-              ? "Supabase database tables are not set up yet (or schema cache needs reload). Run 202612070001_initial_schema.sql and 202612070002_seed_catalog.sql in Supabase SQL Editor, then run: NOTIFY pgrst, 'reload schema';"
+              ? import.meta.env.PROD
+                ? 'Marketplace data service is temporarily unavailable. Please try again shortly.'
+                : "Supabase database tables are not set up yet (or schema cache needs reload). Run 202612070001_initial_schema.sql and 202612070002_seed_catalog.sql in Supabase SQL Editor, then run: NOTIFY pgrst, 'reload schema';"
               : `Supabase sync warning: ${formatSupabaseErrorMessage(publicData.syncError, SUPABASE_URL)}`
           );
         } else {
@@ -420,25 +437,40 @@ export function MarketplaceProvider({
         }
 
         if (adminCheck.isAdmin) {
-          const adminSnap = await fetchAdminSnapshot();
-          if (adminSnap) {
-            setOrders(adminSnap.orders);
-            setCreatorRequests(adminSnap.creatorRequests);
-            setDirectMessages(adminSnap.directMessages);
+          const mfaStatus = await getAdminMfaStatus().catch(() => ({
+            enabled: false,
+            requiresVerification: false,
+          }));
+          if (mfaStatus.requiresVerification && 'factorId' in mfaStatus && mfaStatus.factorId) {
+            setAdminSession(null);
+            setAdminMfaChallenge({
+              factorId: mfaStatus.factorId,
+              email: authUser.email ?? PRIMARY_ADMIN_EMAIL,
+            });
+          } else {
+            setAdminMfaChallenge(null);
+            const adminSnap = await fetchAdminSnapshot();
+            if (adminSnap) {
+              setOrders(adminSnap.orders);
+              setCreatorRequests(adminSnap.creatorRequests);
+              setDirectMessages(adminSnap.directMessages);
+            }
+            setAdminSession({
+              userId: authUser.id,
+              email: authUser.email ?? PRIMARY_ADMIN_EMAIL,
+              name: adminCheck.displayName ?? publicData?.adminSettings.displayName ?? 'Ibn rashidy',
+              role: 'Super Admin',
+              signedInAt: authUser.last_sign_in_at ?? new Date().toISOString(),
+            });
           }
-          setAdminSession({
-            userId: authUser.id,
-            email: authUser.email ?? PRIMARY_ADMIN_EMAIL,
-            name: adminCheck.displayName ?? publicData?.adminSettings.displayName ?? 'Ibn rashidy',
-            role: 'Super Admin',
-            signedInAt: authUser.last_sign_in_at ?? new Date().toISOString(),
-          });
         } else {
           setAdminSession(null);
+          setAdminMfaChallenge(null);
         }
       } else {
         setUser(null);
         setAdminSession(null);
+        setAdminMfaChallenge(null);
         setUnlockedIds([]);
         setSavedIds([]);
         setFollowedHandles([]);
@@ -544,6 +576,15 @@ export function MarketplaceProvider({
     return true;
   };
 
+  const requireAdminForWrite = (): boolean => {
+    if (!requireSupabaseForWrite()) return false;
+    if (!adminSession) {
+      notify('Administrator authentication is required for this action.', 'error');
+      return false;
+    }
+    return true;
+  };
+
   const signIn = async (email: string, password: string) => {
     if (!isSupabaseConfigured || !supabase) {
       return {
@@ -554,8 +595,17 @@ export function MarketplaceProvider({
       };
     }
 
+    const cleanEmail = email.trim().toLowerCase();
+    const rl = consumeRateLimit(`signin:${cleanEmail}`, 5, 60_000);
+    if (!rl.allowed) {
+      return {
+        valid: false,
+        error: `Too many sign-in attempts. Please wait ${rl.retryAfterSec}s before trying again.`,
+      };
+    }
+
     const { data, error } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
+      email: cleanEmail,
       password,
     });
 
@@ -566,6 +616,7 @@ export function MarketplaceProvider({
       };
     }
 
+    resetRateLimit(`signin:${cleanEmail}`);
     await refreshMarketplaceData();
     const displayName =
       String(data.user.user_metadata?.full_name || data.user.user_metadata?.name || '').trim() ||
@@ -585,8 +636,21 @@ export function MarketplaceProvider({
       };
     }
 
+    const strength = validateStrongPassword(input.password);
+    if (!strength.valid) {
+      return { valid: false, error: strength.error };
+    }
+
+    const rl = consumeRateLimit('signup', 4, 120_000);
+    if (!rl.allowed) {
+      return {
+        valid: false,
+        error: `Too many registration attempts. Please try again in ${rl.retryAfterSec}s.`,
+      };
+    }
+
     const cleanName = input.name.trim();
-    const cleanEmail = input.email.trim();
+    const cleanEmail = input.email.trim().toLowerCase();
     const currentOrigin = typeof window !== 'undefined' ? window.location.origin : undefined;
     const redirectUrl = buildAuthRedirectUrl(
       portalMode === 'admin' ? '/' : '/auth',
@@ -637,9 +701,17 @@ export function MarketplaceProvider({
           'Supabase environment variables are not configured in this environment.',
       };
     }
-    const cleanEmail = email.trim();
+    const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail || !cleanEmail.includes('@')) {
       return { valid: false, error: 'Enter your email address first.' };
+    }
+
+    const rl = consumeRateLimit(`resend:${cleanEmail}`, 3, 120_000);
+    if (!rl.allowed) {
+      return {
+        valid: false,
+        error: `Please wait ${rl.retryAfterSec}s before requesting another verification email.`,
+      };
     }
 
     const currentOrigin = typeof window !== 'undefined' ? window.location.origin : undefined;
@@ -692,7 +764,7 @@ export function MarketplaceProvider({
     });
 
     if (error) {
-      return { valid: false, error: error.message };
+      return { valid: false, error: formatSupabaseErrorMessage(error, SUPABASE_URL) };
     }
     return { valid: true };
   };
@@ -707,9 +779,17 @@ export function MarketplaceProvider({
       };
     }
 
-    const cleanEmail = email.trim();
+    const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail || !cleanEmail.includes('@')) {
       return { valid: false, error: 'Enter your account email first to reset password.' };
+    }
+
+    const rl = consumeRateLimit(`reset:${cleanEmail}`, 3, 120_000);
+    if (!rl.allowed) {
+      return {
+        valid: false,
+        error: `Please wait ${rl.retryAfterSec}s before requesting another password reset email.`,
+      };
     }
 
     const currentOrigin = typeof window !== 'undefined' ? window.location.origin : undefined;
@@ -740,13 +820,14 @@ export function MarketplaceProvider({
           'Supabase environment variables are not configured in this environment.',
       };
     }
-    if (newPassword.length < 6) {
-      return { valid: false, error: 'Password must be at least 6 characters.' };
+    const strength = validateStrongPassword(newPassword);
+    if (!strength.valid) {
+      return { valid: false, error: strength.error };
     }
 
     const { error } = await supabase.auth.updateUser({ password: newPassword });
     if (error) {
-      return { valid: false, error: error.message };
+      return { valid: false, error: formatSupabaseErrorMessage(error, SUPABASE_URL) };
     }
 
     setPasswordRecoveryMode(false);
@@ -767,6 +848,7 @@ export function MarketplaceProvider({
     }
     setUser(null);
     setAdminSession(null);
+    setAdminMfaChallenge(null);
     setUnlockedIds([]);
     setSavedIds([]);
     setFollowedHandles([]);
@@ -787,8 +869,17 @@ export function MarketplaceProvider({
       };
     }
 
+    const cleanEmail = email.trim().toLowerCase();
+    const rl = consumeRateLimit(`admin-signin:${cleanEmail}`, 5, 120_000);
+    if (!rl.allowed) {
+      return {
+        valid: false,
+        error: `Too many admin sign-in attempts. Wait ${rl.retryAfterSec}s before trying again.`,
+      };
+    }
+
     const { data, error } = await supabase.auth.signInWithPassword({
-      email: email.trim().toLowerCase(),
+      email: cleanEmail,
       password,
     });
 
@@ -806,8 +897,9 @@ export function MarketplaceProvider({
       await supabase.auth.signOut();
       return {
         valid: false,
-        error:
-          "Database tables/functions are not set up yet. Run 202612070001_initial_schema.sql in Supabase SQL Editor, then run: NOTIFY pgrst, 'reload schema';",
+        error: import.meta.env.PROD
+          ? 'Admin service is temporarily unavailable.'
+          : "Database tables/functions are not set up yet. Run 202612070001_initial_schema.sql in Supabase SQL Editor, then run: NOTIFY pgrst, 'reload schema';",
       };
     }
     if (!adminCheck.isAdmin) {
@@ -819,6 +911,21 @@ export function MarketplaceProvider({
       };
     }
 
+    const mfaStatus = await getAdminMfaStatus().catch(() => ({
+      enabled: false,
+      requiresVerification: false,
+    }));
+    if (mfaStatus.requiresVerification && 'factorId' in mfaStatus && mfaStatus.factorId) {
+      setAdminSession(null);
+      setAdminMfaChallenge({
+        factorId: mfaStatus.factorId,
+        email: data.user.email ?? cleanEmail,
+      });
+      notify('Enter the 6-digit code from your authenticator app to finish Admin sign-in.', 'info');
+      return { valid: true };
+    }
+
+    resetRateLimit(`admin-signin:${cleanEmail}`);
     await refreshMarketplaceData();
     notify(
       `Signed in to Ibnstore Admin Portal (${adminCheck.displayName ?? adminSettings.displayName})`,
@@ -827,11 +934,48 @@ export function MarketplaceProvider({
     return { valid: true };
   };
 
+  const verifyAdminMfa = async (code: string) => {
+    if (!adminMfaChallenge || !supabase) {
+      return { valid: false, error: 'No active 2FA verification challenge.' };
+    }
+    const rl = consumeRateLimit('admin-mfa', 5, 120_000);
+    if (!rl.allowed) {
+      return {
+        valid: false,
+        error: `Too many 2FA attempts. Wait ${rl.retryAfterSec}s before trying again.`,
+      };
+    }
+    try {
+      await verifyAdminTotpCode(adminMfaChallenge.factorId, code);
+      resetRateLimit('admin-mfa');
+      resetRateLimit(`admin-signin:${adminMfaChallenge.email.toLowerCase()}`);
+      setAdminMfaChallenge(null);
+      await refreshMarketplaceData();
+      notify('Two-factor authentication verified.', 'success');
+      return { valid: true };
+    } catch (err) {
+      return {
+        valid: false,
+        error: err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Invalid authenticator code.',
+      };
+    }
+  };
+
+  const cancelAdminMfa = async () => {
+    setAdminMfaChallenge(null);
+    setAdminSession(null);
+    setUser(null);
+    if (supabase) {
+      await supabase.auth.signOut();
+    }
+  };
+
   const adminSignOut = async () => {
     if (supabase) {
       await supabase.auth.signOut();
     }
     setAdminSession(null);
+    setAdminMfaChallenge(null);
     setUser(null);
     notify('Signed out of Admin Portal', 'info');
   };
@@ -912,6 +1056,11 @@ export function MarketplaceProvider({
     phone: string;
   }): Promise<AdminOrder | null> => {
     if (!requireSupabaseForWrite()) return null;
+    const rl = consumeRateLimit(`order:${params.product.id}`, 4, 30_000);
+    if (!rl.allowed) {
+      notify(`Please wait ${rl.retryAfterSec}s before submitting another order.`, 'error');
+      return null;
+    }
     try {
       const order = await createCheckoutOrderRpc({
         productId: params.product.id,
@@ -926,7 +1075,10 @@ export function MarketplaceProvider({
       }
       return order;
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Checkout order failed.', 'error');
+      notify(
+        err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Checkout order failed.',
+        'error'
+      );
       return null;
     }
   };
@@ -1020,12 +1172,17 @@ export function MarketplaceProvider({
       return;
     }
     if (!requireSupabaseForWrite()) return;
+    const rl = consumeRateLimit(`comment:${user.id}`, 5, 60_000);
+    if (!rl.allowed) {
+      notify(`You are posting too quickly. Try again in ${rl.retryAfterSec}s.`, 'error');
+      return;
+    }
     const trimmed = body.trim();
     if (!trimmed) return;
 
     const now = new Date();
     const dateStr = `${now.getMonth() + 1}/${now.getDate()}/${now.getFullYear()}`;
-    const commentId = `${parentCommentId ? 'r' : 'c'}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const commentId = generateSecureId(parentCommentId ? 'r' : 'c');
 
     void insertCommentRow({
       id: commentId,
@@ -1040,7 +1197,12 @@ export function MarketplaceProvider({
         void refreshMarketplaceData();
         notify(parentCommentId ? 'Reply posted' : 'Comment posted', 'success');
       })
-      .catch((err) => notify(err instanceof Error ? err.message : 'Failed to post comment.', 'error'));
+      .catch((err) =>
+        notify(
+          err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Failed to post comment.',
+          'error'
+        )
+      );
   };
 
   const toggleCommentLike = (_productId: string, commentId: string, replyId?: string) => {
@@ -1052,6 +1214,10 @@ export function MarketplaceProvider({
   };
 
   const publishProduct = (product: Product) => {
+    if (!user) {
+      notify('Please sign in as an approved creator to publish.', 'error');
+      return;
+    }
     if (!requireSupabaseForWrite()) return;
     const status: ListingStatus = adminSettings.requireListingApproval ? 'pending' : 'active';
     const nextProduct: Product = { ...product, initialStatus: status };
@@ -1065,11 +1231,16 @@ export function MarketplaceProvider({
           'success'
         );
       })
-      .catch((err) => notify(err instanceof Error ? err.message : 'Publish failed.', 'error'));
+      .catch((err) =>
+        notify(
+          err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Publish failed.',
+          'error'
+        )
+      );
   };
 
   const adminCreateProduct = (product: Product, status: ListingStatus = 'active') => {
-    if (!requireSupabaseForWrite()) return;
+    if (!requireAdminForWrite()) return;
     const nextProduct: Product = { ...product, initialStatus: status };
     void (async () => {
       if (nextProduct.trendingRank) {
@@ -1078,7 +1249,12 @@ export function MarketplaceProvider({
       await upsertProductRow(nextProduct, status);
       await refreshMarketplaceData();
       notify(`Added product "${product.title}"`, 'success');
-    })().catch((err) => notify(err instanceof Error ? err.message : 'Create product failed.', 'error'));
+    })().catch((err) =>
+      notify(
+        err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Create product failed.',
+        'error'
+      )
+    );
   };
 
   const updateProductListing = (
@@ -1086,7 +1262,7 @@ export function MarketplaceProvider({
     updated: Product,
     status?: ListingStatus
   ) => {
-    if (!requireSupabaseForWrite()) return;
+    if (!requireAdminForWrite()) return;
     const nextStatus = status ?? updated.initialStatus ?? productStatuses[productId] ?? 'active';
     const nextProduct: Product = { ...updated, initialStatus: nextStatus };
     void (async () => {
@@ -1094,11 +1270,16 @@ export function MarketplaceProvider({
       await updateProductTrendingRankRow(productId, nextProduct.trendingRank);
       await refreshMarketplaceData();
       notify(`Updated "${updated.title}"`, 'success');
-    })().catch((err) => notify(err instanceof Error ? err.message : 'Update product failed.', 'error'));
+    })().catch((err) =>
+      notify(
+        err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Update product failed.',
+        'error'
+      )
+    );
   };
 
   const adminSetProductTrendingRank = (productId: string, rank: PopularRank | undefined) => {
-    if (!requireSupabaseForWrite()) return;
+    if (!requireAdminForWrite()) return;
     const existing = allProducts.find((p) => p.id === productId);
     if (!existing) return;
     void updateProductTrendingRankRow(productId, rank)
@@ -1112,15 +1293,8 @@ export function MarketplaceProvider({
         )
       )
       .catch((err) => {
-        const msg = err instanceof Error ? err.message : 'Failed to update slot.';
-        if (msg.includes('trending_rank') || msg.includes('23514')) {
-          notify(
-            'Run migration 202612130001_expand_popular_categories_kinds.sql in Supabase SQL Editor to enable slots #4–#8.',
-            'error'
-          );
-        } else {
-          notify(msg, 'error');
-        }
+        const msg = err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Failed to update slot.';
+        notify(msg, 'error');
       });
   };
 
@@ -1134,8 +1308,8 @@ export function MarketplaceProvider({
     if (categories.some((c) => c.toLowerCase() === cleanName.toLowerCase())) {
       return { valid: false, error: `Category "${cleanName}" already exists.` };
     }
-    if (!requireSupabaseForWrite()) {
-      return { valid: false, error: supabaseConfigError || 'Supabase not connected.' };
+    if (!requireAdminForWrite()) {
+      return { valid: false, error: 'Administrator authentication is required.' };
     }
     try {
       const slug = slugifyCategoryName(cleanName);
@@ -1152,14 +1326,14 @@ export function MarketplaceProvider({
       notify(`Added category "${cleanName}"`, 'success');
       return { valid: true };
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to add category.';
+      const msg = err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Failed to add category.';
       notify(msg, 'error');
       return { valid: false, error: msg };
     }
   };
 
   const deleteMarketplaceCategory = async (name: string): Promise<void> => {
-    if (!requireSupabaseForWrite()) return;
+    if (!requireAdminForWrite()) return;
     const inUseCount = allProducts.filter(
       (p) => p.category.toLowerCase() === name.toLowerCase()
     ).length;
@@ -1178,12 +1352,15 @@ export function MarketplaceProvider({
       await refreshMarketplaceData();
       notify(`Removed category "${name}"`, 'info');
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Failed to remove category.', 'error');
+      notify(
+        err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Failed to remove category.',
+        'error'
+      );
     }
   };
 
   const setProductStatus = (productId: string, status: ListingStatus) => {
-    if (!requireSupabaseForWrite()) return;
+    if (!requireAdminForWrite()) return;
     void updateProductStatusRow(productId, status)
       .then(() => {
         setProductsState((prev) =>
@@ -1197,41 +1374,45 @@ export function MarketplaceProvider({
               : 'Listing moved to pending';
         notify(label, status === 'hidden' ? 'info' : 'success');
       })
-      .catch((err) => notify(err instanceof Error ? err.message : 'Status update failed.', 'error'));
+      .catch((err) => notify(err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Status update failed.', 'error'));
   };
 
   const deleteProductListing = (productId: string) => {
-    if (!requireSupabaseForWrite()) return;
+    if (!requireAdminForWrite()) return;
     void deleteProductRow(productId)
       .then(() => {
         setProductsState((prev) => prev.filter((p) => p.id !== productId));
         notify('Listing permanently removed', 'info');
       })
-      .catch((err) => notify(err instanceof Error ? err.message : 'Delete failed.', 'error'));
+      .catch((err) => notify(err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Delete failed.', 'error'));
   };
 
   const createPost = (post: MarketplacePost) => {
+    if (!user && !adminSession) {
+      notify('Sign in first to create a post.', 'error');
+      return;
+    }
     if (!requireSupabaseForWrite()) return;
     void upsertPostRow(post)
       .then(() => {
         setPostsState((prev) => [post, ...prev.filter((p) => p.id !== post.id)]);
         notify(`Added post "${post.title}"`, 'success');
       })
-      .catch((err) => notify(err instanceof Error ? err.message : 'Failed to publish post.', 'error'));
+      .catch((err) => notify(err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Failed to publish post.', 'error'));
   };
 
   const updatePost = (postId: string, updated: MarketplacePost) => {
-    if (!requireSupabaseForWrite()) return;
+    if (!requireAdminForWrite()) return;
     void upsertPostRow({ ...updated, id: postId })
       .then(() => {
         setPostsState((prev) => prev.map((p) => (p.id === postId ? updated : p)));
         notify(`Updated post "${updated.title}"`, 'success');
       })
-      .catch((err) => notify(err instanceof Error ? err.message : 'Update post failed.', 'error'));
+      .catch((err) => notify(err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Update post failed.', 'error'));
   };
 
   const setPostStatus = (postId: string, status: PostStatus) => {
-    if (!requireSupabaseForWrite()) return;
+    if (!requireAdminForWrite()) return;
     const existing = allPosts.find((p) => p.id === postId);
     if (!existing) return;
     const updated: MarketplacePost = {
@@ -1250,11 +1431,11 @@ export function MarketplaceProvider({
               : 'Post hidden from storefront';
         notify(msg, status === 'hidden' ? 'info' : 'success');
       })
-      .catch((err) => notify(err instanceof Error ? err.message : 'Post status update failed.', 'error'));
+      .catch((err) => notify(err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Post status update failed.', 'error'));
   };
 
   const togglePinPost = (postId: string) => {
-    if (!requireSupabaseForWrite()) return;
+    if (!requireAdminForWrite()) return;
     const existing = allPosts.find((p) => p.id === postId);
     if (!existing) return;
     const updated: MarketplacePost = {
@@ -1265,17 +1446,17 @@ export function MarketplaceProvider({
     void upsertPostRow(updated)
       .then(() => refreshMarketplaceData())
       .then(() => notify(updated.pinned ? 'Post pinned to top' : 'Post unpinned', 'info'))
-      .catch((err) => notify(err instanceof Error ? err.message : 'Pin toggle failed.', 'error'));
+      .catch((err) => notify(err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Pin toggle failed.', 'error'));
   };
 
   const deletePost = (postId: string) => {
-    if (!requireSupabaseForWrite()) return;
+    if (!requireAdminForWrite()) return;
     void deletePostRow(postId)
       .then(() => {
         setPostsState((prev) => prev.filter((p) => p.id !== postId));
         notify('Post permanently removed', 'info');
       })
-      .catch((err) => notify(err instanceof Error ? err.message : 'Delete post failed.', 'error'));
+      .catch((err) => notify(err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Delete post failed.', 'error'));
   };
 
   const adminAddProductComment = (params: {
@@ -1283,11 +1464,11 @@ export function MarketplaceProvider({
     author: string;
     body: string;
   }) => {
-    if (!requireSupabaseForWrite()) return;
+    if (!requireAdminForWrite()) return;
     const now = new Date();
     const dateStr = `${now.getMonth() + 1}/${now.getDate()}/${now.getFullYear()}`;
     void insertCommentRow({
-      id: `c-admin-${Date.now()}`,
+      id: generateSecureId('c-admin'),
       productId: params.productId,
       userId: adminSession?.userId ?? user?.id ?? null,
       author: params.author.trim() || adminSettings.displayName,
@@ -1296,7 +1477,7 @@ export function MarketplaceProvider({
     })
       .then(() => refreshMarketplaceData())
       .then(() => notify('Comment added to product listing', 'success'))
-      .catch((err) => notify(err instanceof Error ? err.message : 'Failed to add comment.', 'error'));
+      .catch((err) => notify(err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Failed to add comment.', 'error'));
   };
 
   const adminUpdateProductComment = (params: {
@@ -1306,7 +1487,7 @@ export function MarketplaceProvider({
     body: string;
     likes: number;
   }) => {
-    if (!requireSupabaseForWrite()) return;
+    if (!requireAdminForWrite()) return;
     void updateCommentRow({
       commentId: params.commentId,
       author: params.author.trim() || adminSettings.displayName,
@@ -1315,27 +1496,27 @@ export function MarketplaceProvider({
     })
       .then(() => refreshMarketplaceData())
       .then(() => notify('Product comment updated', 'success'))
-      .catch((err) => notify(err instanceof Error ? err.message : 'Comment update failed.', 'error'));
+      .catch((err) => notify(err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Comment update failed.', 'error'));
   };
 
   const adminDeleteProductComment = (_productId: string, commentId: string) => {
-    if (!requireSupabaseForWrite()) return;
+    if (!requireAdminForWrite()) return;
     void deleteCommentRow(commentId)
       .then(() => refreshMarketplaceData())
       .then(() => notify('Product comment deleted', 'info'))
-      .catch((err) => notify(err instanceof Error ? err.message : 'Comment delete failed.', 'error'));
+      .catch((err) => notify(err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Comment delete failed.', 'error'));
   };
 
   const adminDeleteProductReply = (_productId: string, _commentId: string, replyId: string) => {
-    if (!requireSupabaseForWrite()) return;
+    if (!requireAdminForWrite()) return;
     void deleteCommentRow(replyId)
       .then(() => refreshMarketplaceData())
       .then(() => notify('Comment reply deleted', 'info'))
-      .catch((err) => notify(err instanceof Error ? err.message : 'Reply delete failed.', 'error'));
+      .catch((err) => notify(err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Reply delete failed.', 'error'));
   };
 
   const adminCreateSeller = (creator: Creator, status: SellerStatus = 'approved') => {
-    if (!requireSupabaseForWrite()) return;
+    if (!requireAdminForWrite()) return;
     const nextCreator: Creator = { ...creator, initialStatus: status };
     void upsertCreatorRow(nextCreator, status)
       .then(() => {
@@ -1345,11 +1526,11 @@ export function MarketplaceProvider({
         ]);
         notify(`Added business seller "${creator.name}"`, 'success');
       })
-      .catch((err) => notify(err instanceof Error ? err.message : 'Add seller failed.', 'error'));
+      .catch((err) => notify(err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Add seller failed.', 'error'));
   };
 
   const adminUpdateSeller = (handle: string, updated: Creator, status?: SellerStatus) => {
-    if (!requireSupabaseForWrite()) return;
+    if (!requireAdminForWrite()) return;
     const nextStatus = status ?? updated.initialStatus ?? sellerStatuses[handle] ?? 'approved';
     const nextCreator: Creator = { ...updated, initialStatus: nextStatus };
     void upsertCreatorRow(nextCreator, nextStatus)
@@ -1357,21 +1538,21 @@ export function MarketplaceProvider({
         setCreatorsState((prev) => prev.map((c) => (c.handle === handle ? nextCreator : c)));
         notify(`Updated seller "${updated.name}"`, 'success');
       })
-      .catch((err) => notify(err instanceof Error ? err.message : 'Update seller failed.', 'error'));
+      .catch((err) => notify(err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Update seller failed.', 'error'));
   };
 
   const adminDeleteSeller = (handle: string) => {
-    if (!requireSupabaseForWrite()) return;
+    if (!requireAdminForWrite()) return;
     void deleteCreatorRow(handle)
       .then(() => {
         setCreatorsState((prev) => prev.filter((c) => c.handle !== handle));
         notify(`Removed seller @${handle}`, 'info');
       })
-      .catch((err) => notify(err instanceof Error ? err.message : 'Remove seller failed.', 'error'));
+      .catch((err) => notify(err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Remove seller failed.', 'error'));
   };
 
   const setSellerStatus = (handle: string, status: SellerStatus) => {
-    if (!requireSupabaseForWrite()) return;
+    if (!requireAdminForWrite()) return;
     const name = creatorsByHandle[handle]?.name ?? handle;
     void updateCreatorStatusRow(handle, status)
       .then(() => refreshMarketplaceData())
@@ -1380,11 +1561,11 @@ export function MarketplaceProvider({
           status === 'approved' ? 'approved' : status === 'suspended' ? 'suspended' : 'moved to review';
         notify(`Seller ${name} ${verb}`, status === 'suspended' ? 'info' : 'success');
       })
-      .catch((err) => notify(err instanceof Error ? err.message : 'Seller status failed.', 'error'));
+      .catch((err) => notify(err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Seller status failed.', 'error'));
   };
 
   const toggleSellerVerified = (handle: string) => {
-    if (!requireSupabaseForWrite()) return;
+    if (!requireAdminForWrite()) return;
     const current = creatorsByHandle[handle];
     if (!current) return;
     const updated: Creator = { ...current, verified: !current.verified };
@@ -1398,11 +1579,11 @@ export function MarketplaceProvider({
           'success'
         )
       )
-      .catch((err) => notify(err instanceof Error ? err.message : 'Toggle failed.', 'error'));
+      .catch((err) => notify(err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Toggle failed.', 'error'));
   };
 
   const settleOrderPayout = (orderId: string) => {
-    if (!requireSupabaseForWrite()) return;
+    if (!requireAdminForWrite()) return;
     void adminUpdateOrderPayoutRpc(orderId, 'paid')
       .then(() => {
         setOrders((prev) =>
@@ -1410,11 +1591,11 @@ export function MarketplaceProvider({
         );
         notify('Creator mobile money payout settled', 'success');
       })
-      .catch((err) => notify(err instanceof Error ? err.message : 'Settlement failed.', 'error'));
+      .catch((err) => notify(err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Settlement failed.', 'error'));
   };
 
   const refundOrder = (orderId: string) => {
-    if (!requireSupabaseForWrite()) return;
+    if (!requireAdminForWrite()) return;
     void adminUpdateOrderPayoutRpc(orderId, 'refunded')
       .then(() => {
         setOrders((prev) =>
@@ -1422,7 +1603,7 @@ export function MarketplaceProvider({
         );
         notify('Order marked as refunded', 'info');
       })
-      .catch((err) => notify(err instanceof Error ? err.message : 'Refund failed.', 'error'));
+      .catch((err) => notify(err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Refund failed.', 'error'));
   };
 
   const userCreatorStatus = useMemo(
@@ -1449,12 +1630,17 @@ export function MarketplaceProvider({
 
     try {
       let passwordTimestamp: string | undefined;
-      if (updates.newPassword && updates.newPassword.trim().length >= 6) {
+      if (updates.newPassword !== undefined && updates.newPassword.trim().length > 0) {
+        const cleanPassword = updates.newPassword.trim();
+        const strength = validateStrongPassword(cleanPassword);
+        if (!strength.valid) {
+          return { valid: false, error: strength.error };
+        }
         const { error: passErr } = await supabase.auth.updateUser({
-          password: updates.newPassword.trim(),
+          password: cleanPassword,
         });
         if (passErr) {
-          return { valid: false, error: passErr.message };
+          return { valid: false, error: formatSupabaseErrorMessage(passErr, SUPABASE_URL) };
         }
         passwordTimestamp = new Date().toISOString();
       }
@@ -1504,7 +1690,10 @@ export function MarketplaceProvider({
       notify(passwordTimestamp ? 'Password updated securely' : 'Account settings saved', 'success');
       return { valid: true };
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to save account settings.';
+      const msg =
+        err instanceof Error
+          ? formatSupabaseErrorMessage(err, SUPABASE_URL)
+          : 'Unable to save account settings.';
       notify(msg, 'error');
       return { valid: false, error: msg };
     }
@@ -1513,10 +1702,15 @@ export function MarketplaceProvider({
   const submitCreatorRequest = (input: { tagline: string; reason: string }) => {
     if (!user) return;
     if (!requireSupabaseForWrite()) return;
+    const rl = consumeRateLimit(`creator-req:${user.id}`, 2, 120_000);
+    if (!rl.allowed) {
+      notify(`Please wait ${rl.retryAfterSec}s before submitting another request.`, 'error');
+      return;
+    }
 
     const handle = deriveUserHandle(user.email);
     const request: CreatorRequest = {
-      id: `creq-${Date.now()}`,
+      id: generateSecureId('creq'),
       userId: user.id,
       userEmail: user.email,
       userName: user.name,
@@ -1533,12 +1727,17 @@ export function MarketplaceProvider({
         notify(`Creator access request sent to Admin ${adminSettings.displayName}`, 'success');
       })
       .catch((err) =>
-        notify(err instanceof Error ? err.message : 'Unable to send request.', 'error')
+        notify(
+          err instanceof Error
+            ? formatSupabaseErrorMessage(err, SUPABASE_URL)
+            : 'Unable to send request.',
+          'error'
+        )
       );
   };
 
   const reviewCreatorRequest = (requestId: string, decision: 'approved' | 'rejected') => {
-    if (!requireSupabaseForWrite()) return;
+    if (!requireAdminForWrite()) return;
     const target = creatorRequests.find((r) => r.id === requestId);
     void reviewCreatorRequestRpc(requestId, decision)
       .then(() => refreshMarketplaceData())
@@ -1552,11 +1751,16 @@ export function MarketplaceProvider({
           );
         }
       })
-      .catch((err) => notify(err instanceof Error ? err.message : 'Review action failed.', 'error'));
+      .catch((err) =>
+        notify(
+          err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Review action failed.',
+          'error'
+        )
+      );
   };
 
   const deleteCreatorRequest = (requestId: string) => {
-    if (!requireSupabaseForWrite()) return;
+    if (!requireAdminForWrite()) return;
     const target = creatorRequests.find((r) => r.id === requestId);
     void deleteCreatorRequestRow(requestId)
       .then(() => {
@@ -1565,7 +1769,12 @@ export function MarketplaceProvider({
           notify(`Deleted seller request from ${target.userName}`, 'info');
         }
       })
-      .catch((err) => notify(err instanceof Error ? err.message : 'Delete failed.', 'error'));
+      .catch((err) =>
+        notify(
+          err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Delete failed.',
+          'error'
+        )
+      );
   };
 
   const sendDirectMessage = (
@@ -1577,6 +1786,15 @@ export function MarketplaceProvider({
     if (!trimmed) return;
 
     const isAdminReply = Boolean(options?.asAdminToEmail);
+    if (isAdminReply && !adminSession) {
+      notify('Administrator authentication is required to send Admin replies.', 'error');
+      return;
+    }
+    const rl = consumeRateLimit(`dm:${user?.id ?? 'guest'}`, 8, 60_000);
+    if (!rl.allowed) {
+      notify(`Please wait ${rl.retryAfterSec}s before sending more messages.`, 'error');
+      return;
+    }
     const targetEmail = options?.asAdminToEmail ?? user?.email;
     const targetName =
       options?.asAdminToName ??
@@ -1584,7 +1802,7 @@ export function MarketplaceProvider({
     if (!targetEmail) return;
 
     const newMsg: DirectMessage = {
-      id: `dm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      id: generateSecureId('dm'),
       userEmail: targetEmail,
       userName: targetName,
       sender: isAdminReply ? 'admin' : 'user',
@@ -1607,7 +1825,12 @@ export function MarketplaceProvider({
           'success'
         );
       })
-      .catch((err) => notify(err instanceof Error ? err.message : 'Message send failed.', 'error'));
+      .catch((err) =>
+        notify(
+          err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Message send failed.',
+          'error'
+        )
+      );
   };
 
   const markThreadRead = (userEmail: string, reader: 'user' | 'admin') => {
@@ -1626,7 +1849,7 @@ export function MarketplaceProvider({
   };
 
   const adminSaveCarouselSlide = (slide: CarouselSlide) => {
-    if (!requireSupabaseForWrite()) return;
+    if (!requireAdminForWrite()) return;
     const baseSlides = storedCarouselSlides ?? carouselSlides;
     const exists = baseSlides.some((s) => s.id === slide.id);
     const nextSlides = exists
@@ -1637,22 +1860,32 @@ export function MarketplaceProvider({
         setStoredCarouselSlides(nextSlides);
         notify(`Carousel slide "${slide.title}" saved`, 'success');
       })
-      .catch((err) => notify(err instanceof Error ? err.message : 'Failed to save slide.', 'error'));
+      .catch((err) =>
+        notify(
+          err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Failed to save slide.',
+          'error'
+        )
+      );
   };
 
   const adminDeleteCarouselSlide = (slideId: string) => {
-    if (!requireSupabaseForWrite()) return;
+    if (!requireAdminForWrite()) return;
     const nextSlides = (storedCarouselSlides ?? carouselSlides).filter((s) => s.id !== slideId);
     void replaceCarouselSlidesRows(nextSlides)
       .then(() => {
         setStoredCarouselSlides(nextSlides);
         notify('Carousel slide removed from Home', 'info');
       })
-      .catch((err) => notify(err instanceof Error ? err.message : 'Failed to delete slide.', 'error'));
+      .catch((err) =>
+        notify(
+          err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Failed to delete slide.',
+          'error'
+        )
+      );
   };
 
   const adminToggleCarouselSlide = (slideId: string) => {
-    if (!requireSupabaseForWrite()) return;
+    if (!requireAdminForWrite()) return;
     const nextSlides = (storedCarouselSlides ?? carouselSlides).map((s) =>
       s.id === slideId ? { ...s, active: !s.active } : s
     );
@@ -1661,55 +1894,85 @@ export function MarketplaceProvider({
         setStoredCarouselSlides(nextSlides);
         notify('Carousel slide visibility updated', 'info');
       })
-      .catch((err) => notify(err instanceof Error ? err.message : 'Failed to update slide.', 'error'));
+      .catch((err) =>
+        notify(
+          err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Failed to update slide.',
+          'error'
+        )
+      );
   };
 
   const adminMoveCarouselSlide = (slideId: string, direction: 'up' | 'down') => {
-    if (!requireSupabaseForWrite()) return;
+    if (!requireAdminForWrite()) return;
     const nextSlides = moveCarouselSlide(storedCarouselSlides ?? carouselSlides, slideId, direction);
     void replaceCarouselSlidesRows(nextSlides)
       .then(() => setStoredCarouselSlides(nextSlides))
-      .catch((err) => notify(err instanceof Error ? err.message : 'Failed to reorder slides.', 'error'));
+      .catch((err) =>
+        notify(
+          err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Failed to reorder slides.',
+          'error'
+        )
+      );
   };
 
   const adminResetCarouselSlides = () => {
-    if (!requireSupabaseForWrite()) return;
+    if (!requireAdminForWrite()) return;
     void replaceCarouselSlidesRows([])
       .then(() => {
         setStoredCarouselSlides(null);
         notify('Home carousel reset to default featured products', 'info');
       })
-      .catch((err) => notify(err instanceof Error ? err.message : 'Failed to reset carousel.', 'error'));
+      .catch((err) =>
+        notify(
+          err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Failed to reset carousel.',
+          'error'
+        )
+      );
   };
 
   const updateSiteContent = (
     updater: (prev: SiteContentConfig) => SiteContentConfig,
     toastMessage = 'Site pages & footer settings updated'
   ) => {
-    if (!requireSupabaseForWrite()) return;
+    if (!requireAdminForWrite()) return;
     const nextContent = normalizeSiteContent(updater(siteContent));
     void saveSiteSettingsRow({ siteContent: nextContent })
       .then(() => {
         setSiteContent(nextContent);
         notify(toastMessage, 'success');
       })
-      .catch((err) => notify(err instanceof Error ? err.message : 'Failed to save site pages.', 'error'));
+      .catch((err) =>
+        notify(
+          err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Failed to save site pages.',
+          'error'
+        )
+      );
   };
 
   const resetSiteContent = () => {
-    if (!requireSupabaseForWrite()) return;
+    if (!requireAdminForWrite()) return;
     void saveSiteSettingsRow({ siteContent: DEFAULT_SITE_CONTENT })
       .then(() => {
         setSiteContent(DEFAULT_SITE_CONTENT);
         notify('Site pages & footer links restored to defaults', 'info');
       })
-      .catch((err) => notify(err instanceof Error ? err.message : 'Failed to restore defaults.', 'error'));
+      .catch((err) =>
+        notify(
+          err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Failed to restore defaults.',
+          'error'
+        )
+      );
   };
 
   const submitContactMessage = (input: { name: string; email: string; message: string }) => {
     if (!requireSupabaseForWrite()) return;
+    const rl = consumeRateLimit(`contact:${input.email.trim().toLowerCase()}`, 3, 120_000);
+    if (!rl.allowed) {
+      notify(`Please wait ${rl.retryAfterSec}s before sending another message.`, 'error');
+      return;
+    }
     const newMsg: DirectMessage = {
-      id: `contact-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      id: generateSecureId('contact'),
       userEmail: input.email.trim(),
       userName: input.name.trim(),
       sender: 'user',
@@ -1724,7 +1987,12 @@ export function MarketplaceProvider({
     })
       .then(() => setDirectMessages((prev) => [...prev, newMsg]))
       .catch((err) =>
-        notify(err instanceof Error ? err.message : 'Failed to submit contact form.', 'error')
+        notify(
+          err instanceof Error
+            ? formatSupabaseErrorMessage(err, SUPABASE_URL)
+            : 'Failed to submit contact form.',
+          'error'
+        )
       );
   };
 
@@ -1732,7 +2000,7 @@ export function MarketplaceProvider({
     updates: Partial<Omit<AdminSettingsConfig, 'passwordUpdatedAt'>>,
     toastMessage = 'Admin settings updated'
   ) => {
-    if (!requireSupabaseForWrite()) return;
+    if (!requireAdminForWrite()) return;
     const nextSettings = normalizeAdminSettings({
       ...adminSettings,
       ...updates,
@@ -1760,7 +2028,12 @@ export function MarketplaceProvider({
           : null
       );
       notify(toastMessage, 'success');
-    })().catch((err) => notify(err instanceof Error ? err.message : 'Save settings failed.', 'error'));
+    })().catch((err) =>
+      notify(
+        err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Save settings failed.',
+        'error'
+      )
+    );
   };
 
   const changeAdminPassword = async (input: {
@@ -1797,7 +2070,7 @@ export function MarketplaceProvider({
     if (updateErr) {
       return {
         valid: false,
-        errors: { newPasscode: updateErr.message },
+        errors: { newPasscode: formatSupabaseErrorMessage(updateErr, SUPABASE_URL) },
       };
     }
 
@@ -1812,7 +2085,7 @@ export function MarketplaceProvider({
   };
 
   const resetAdminPreferences = () => {
-    if (!requireSupabaseForWrite()) return;
+    if (!requireAdminForWrite()) return;
     const nextSettings: AdminSettingsConfig = {
       ...DEFAULT_ADMIN_SETTINGS,
       displayName: adminSettings.displayName,
@@ -1824,7 +2097,12 @@ export function MarketplaceProvider({
         setAdminSettings(nextSettings);
         notify('Admin dashboard preferences restored to defaults', 'info');
       })
-      .catch((err) => notify(err instanceof Error ? err.message : 'Reset failed.', 'error'));
+      .catch((err) =>
+        notify(
+          err instanceof Error ? formatSupabaseErrorMessage(err, SUPABASE_URL) : 'Reset failed.',
+          'error'
+        )
+      );
   };
 
   return (
@@ -1854,7 +2132,10 @@ export function MarketplaceProvider({
         clearAuthCallbackError,
         signOut,
         adminSession,
+        adminMfaChallenge,
         adminSignIn,
+        verifyAdminMfa,
+        cancelAdminMfa,
         adminSignOut,
         creators,
         creatorsByHandle,

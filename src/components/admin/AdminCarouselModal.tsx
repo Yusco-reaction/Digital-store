@@ -5,6 +5,7 @@ import { uploadCoverImage } from '../../services/supabaseData';
 import type { CarouselSlide, Creator, Product } from '../../types/marketplace';
 import { ADMIN_DISPLAY_NAME, validateCarouselSlideForm } from '../../utils/admin';
 import { formatPriceTzs } from '../../utils/marketplace';
+import { generateSecureId, validateImageUploadFile } from '../../utils/security';
 
 interface AdminCarouselModalProps {
   mode: 'create' | 'edit';
@@ -52,7 +53,21 @@ export function AdminCarouselModal({
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+    const check = await validateImageUploadFile(file);
+    if (!check.valid) {
+      setErrors((prev) => ({
+        ...prev,
+        imageUrl: check.error || 'Unsupported slide image file.',
+      }));
+      return;
+    }
+    setErrors((prev) => {
+      const next = { ...prev };
+      delete next.imageUrl;
+      return next;
+    });
     if (isSupabaseConfigured) {
       setUploadingImage(true);
       try {
@@ -89,7 +104,7 @@ export function AdminCarouselModal({
     }
 
     const slide: CarouselSlide = {
-      id: initialSlide?.id ?? `slide-${Date.now().toString(36)}`,
+      id: initialSlide?.id ?? generateSecureId('slide'),
       title: title.trim(),
       subtitle: subtitle.trim() || undefined,
       category: category.trim() || undefined,
@@ -169,7 +184,7 @@ export function AdminCarouselModal({
                 <span>{uploadingImage ? 'Uploading...' : 'Upload Image'}</span>
                 <input
                   type="file"
-                  accept="image/*"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
                   disabled={uploadingImage}
                   onChange={(e) => void handleFileUpload(e)}
                   className="sr-only"

@@ -23,6 +23,7 @@ import type {
   UserSession,
 } from '../types/marketplace';
 import { normalizeAdminSettings } from './admin';
+import { stripPrototypePollution } from './security';
 import { normalizeSiteContent } from './siteContent';
 
 export interface DbCreatorRow {
@@ -519,7 +520,7 @@ export function prepareLegacyMigrationPlan(
         skippedDuplicates: 0,
       };
     }
-    parsed = val as Record<string, unknown>;
+    parsed = stripPrototypePollution(val) as Record<string, unknown>;
   } catch {
     return {
       valid: false,

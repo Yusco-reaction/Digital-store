@@ -1,5 +1,6 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import type { SiteContentConfig } from '../types/marketplace';
+import { stripPrototypePollution } from '../utils/security';
 import { normalizeSiteContent } from '../utils/siteContent';
 import {
   mapCarouselSlideToDbRow,
@@ -8,6 +9,7 @@ import {
   mapProductToDbRow,
   prepareLegacyMigrationPlan,
 } from '../utils/supabaseMapper';
+import { checkIsCurrentUserAdmin } from './supabaseData';
 
 export const LEGACY_STORAGE_KEY = 'ibnstore_marketplace_state_v1';
 
@@ -61,6 +63,16 @@ export async function importLegacyBackupToSupabase(
     return {
       ok: false,
       error: 'Connect Supabase (VITE_SUPABASE_URL & VITE_SUPABASE_PUBLISHABLE_KEY) before migrating.',
+      imported: { creators: 0, products: 0, posts: 0, requests: 0, messages: 0, slides: 0 },
+      skippedDuplicates: 0,
+    };
+  }
+
+  const adminCheck = await checkIsCurrentUserAdmin();
+  if (!adminCheck.isAdmin) {
+    return {
+      ok: false,
+      error: 'Administrator authentication is required to import legacy marketplace data.',
       imported: { creators: 0, products: 0, posts: 0, requests: 0, messages: 0, slides: 0 },
       skippedDuplicates: 0,
     };
@@ -239,7 +251,9 @@ export async function importLegacyBackupToSupabase(
   }
 
   try {
-    const parsed = JSON.parse(rawJson) as { siteContent?: Partial<SiteContentConfig> };
+    const parsed = stripPrototypePollution(JSON.parse(rawJson)) as {
+      siteContent?: Partial<SiteContentConfig>;
+    };
     if (parsed.siteContent) {
       await supabase.from('site_settings').upsert(
         {

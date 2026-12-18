@@ -19,6 +19,12 @@ import type {
   SellerStatus,
 } from '../types/marketplace';
 import { formatPriceTzs, selectCarouselProducts } from './marketplace';
+import {
+  isSafeDataDownloadUrl,
+  isSafeHttpUrl,
+  isSafePublicAssetUrl,
+  validateStrongPassword,
+} from './security';
 
 export const ADMIN_DISPLAY_NAME = 'Ibn rashidy';
 export const PRIMARY_ADMIN_EMAIL = 'yuscoreaction4@gmail.com';
@@ -612,13 +618,8 @@ export function validateCarouselSlideForm(input: CarouselSlideFormValues): {
     errors.title = 'Slide title must be at least 3 characters.';
   }
   const url = input.imageUrl.trim();
-  const looksValidImage =
-    url.startsWith('/') ||
-    url.startsWith('http://') ||
-    url.startsWith('https://') ||
-    url.startsWith('data:image/');
-  if (!url || !looksValidImage) {
-    errors.imageUrl = 'Upload an image or provide a valid image URL or path.';
+  if (!url || !isSafePublicAssetUrl(url)) {
+    errors.imageUrl = 'Upload a PNG/JPEG/WEBP/GIF image or provide a valid public image URL.';
   }
   return {
     valid: Object.keys(errors).length === 0,
@@ -656,14 +657,7 @@ export function extractFileFormat(fileName: string): string {
 }
 
 export function isValidExternalUrl(value: string): boolean {
-  const trimmed = value.trim();
-  if (!trimmed) return false;
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
-  } catch {
-    return false;
-  }
+  return isSafeHttpUrl(value);
 }
 
 export function validateDeliveryConfig(params: {
@@ -723,7 +717,7 @@ export function triggerDeliveredFileDownload(
     return 'downloaded';
   }
 
-  if (file.dataUrl) {
+  if (file.dataUrl && isSafeDataDownloadUrl(file.dataUrl)) {
     const a = document.createElement('a');
     a.href = file.dataUrl;
     a.download = file.name || 'ibnstore-download';
@@ -828,8 +822,9 @@ export function validateAdminPasswordChange(input: {
   if (input.currentPasscode.trim().length < 6) {
     errors.currentPasscode = 'Enter your current administrator password.';
   }
-  if (input.newPasscode.trim().length < 6) {
-    errors.newPasscode = 'New password must be at least 6 characters.';
+  const strengthCheck = validateStrongPassword(input.newPasscode.trim());
+  if (!strengthCheck.valid) {
+    errors.newPasscode = strengthCheck.error;
   } else if (input.newPasscode.trim() === input.currentPasscode.trim()) {
     errors.newPasscode = 'Choose a new password different from the current one.';
   }

@@ -1,3 +1,5 @@
+import { isBlockedInternalHostname, sanitizeErrorForDisplay } from './security';
+
 export function normalizeEnvValue(value: unknown): string {
   if (typeof value !== 'string') return '';
   let trimmed = value.trim();
@@ -72,6 +74,9 @@ export function validateSupabaseUrl(
   if (host === 'google.com' || host === 'www.google.com') {
     return { valid: false, reason: 'redirect_url' };
   }
+  if (isBlockedInternalHostname(host)) {
+    return { valid: false, reason: 'invalid_format' };
+  }
 
   return { valid: true };
 }
@@ -102,5 +107,9 @@ export function formatSupabaseErrorMessage(error: unknown, supabaseUrl?: string)
     return `Unable to reach Supabase${hostNote}. Verify VITE_SUPABASE_URL is set to your exact https://<project>.supabase.co URL (not a google.com/url redirect or dashboard link) and check your internet connection.`;
   }
 
-  return trimmed || 'Unexpected Supabase request error.';
+  const isProd = Boolean(
+    typeof import.meta !== 'undefined' &&
+      (import.meta as { env?: { PROD?: boolean } }).env?.PROD
+  );
+  return sanitizeErrorForDisplay(trimmed || 'Unexpected Supabase request error.', isProd);
 }

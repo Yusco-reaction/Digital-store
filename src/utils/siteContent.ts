@@ -5,6 +5,11 @@ import type {
   SocialLinkConfig,
   SocialPlatform,
 } from '../types/marketplace';
+import {
+  isSafeHttpUrl,
+  isSafeNavigationPath,
+  sanitizeMailtoEmail,
+} from './security';
 
 export const DEFAULT_FOOTER_LINKS: FooterLinkConfig[] = [
   {
@@ -282,8 +287,7 @@ export function getVisibleFooterLinksBySection(
 export function getVisibleSocialLinks(links: SocialLinkConfig[]): SocialLinkConfig[] {
   return links.filter((link) => {
     if (!link.visible) return false;
-    const clean = link.url.trim();
-    return clean.startsWith('https://') || clean.startsWith('http://');
+    return isSafeHttpUrl(link.url);
   });
 }
 
@@ -297,8 +301,20 @@ export function buildTelHref(phone: string): string | null {
 export function buildWhatsAppHref(numberOrUrl: string): string | null {
   const trimmed = numberOrUrl.trim();
   if (!trimmed) return null;
-  if (trimmed.startsWith('https://wa.me/') || trimmed.startsWith('https://api.whatsapp.com/')) {
-    return trimmed;
+  if (trimmed.toLowerCase().startsWith('http://') || trimmed.toLowerCase().startsWith('https://')) {
+    try {
+      const parsed = new URL(trimmed);
+      const host = parsed.hostname.toLowerCase();
+      if (
+        parsed.protocol === 'https:' &&
+        (host === 'wa.me' || host === 'api.whatsapp.com')
+      ) {
+        return parsed.toString();
+      }
+      return null;
+    } catch {
+      return null;
+    }
   }
   const digits = trimmed.replace(/\D/g, '');
   if (digits.length < 7) return null;
@@ -337,8 +353,8 @@ export function validateFooterLinkInput(
     errors.label = 'Link label must be at least 2 characters.';
   }
   const cleanPath = path.trim();
-  if (!cleanPath || (!cleanPath.startsWith('/') && !cleanPath.startsWith('http'))) {
-    errors.path = 'Path must start with / or http.';
+  if (!cleanPath || !isSafeNavigationPath(cleanPath)) {
+    errors.path = 'Path must be a safe internal route (/faq) or public https:// link.';
   }
   return { valid: Object.keys(errors).length === 0, errors };
 }
@@ -352,8 +368,8 @@ export function validateSocialLinkInput(
     errors.label = 'Platform label must be at least 2 characters.';
   }
   const cleanUrl = url.trim();
-  if (!cleanUrl.startsWith('https://') && !cleanUrl.startsWith('http://')) {
-    errors.url = 'URL must start with https:// or http://.';
+  if (!isSafeHttpUrl(cleanUrl)) {
+    errors.url = 'URL must be a valid public https:// or http:// URL.';
   }
   return { valid: Object.keys(errors).length === 0, errors };
 }
@@ -363,7 +379,7 @@ export function validateSupportContactInput(
   phone: string,
   whatsapp: string
 ): { valid: boolean; error?: string } {
-  if (!email.trim() || !email.includes('@')) {
+  if (!sanitizeMailtoEmail(email)) {
     return { valid: false, error: 'Enter a valid support email address.' };
   }
   if (phone.trim() && !buildTelHref(phone)) {

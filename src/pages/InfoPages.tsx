@@ -1,6 +1,7 @@
 import { ChevronDown, ExternalLink, Mail, MessageCircle, Phone, Send } from 'lucide-react';
 import { useState } from 'react';
 import { useMarketplace } from '../context/MarketplaceContext';
+import { isSafeHttpUrl, sanitizeMailtoEmail } from '../utils/security';
 import {
   buildTelHref,
   buildWhatsAppHref,
@@ -91,7 +92,10 @@ export function ContactPage() {
 
   const telHref = buildTelHref(siteContent.supportPhone);
   const whatsappHref = buildWhatsAppHref(siteContent.whatsappNumber);
-  const visibleSocial = getVisibleSocialLinks(siteContent.socialLinks);
+  const visibleSocial = getVisibleSocialLinks(siteContent.socialLinks).filter((social) =>
+    isSafeHttpUrl(social.url)
+  );
+  const safeContactEmail = sanitizeMailtoEmail(siteContent.contactEmail);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -115,13 +119,13 @@ export function ContactPage() {
           {siteContent.contactSubtitle}
         </p>
         <div className="mt-4 flex flex-wrap gap-2.5">
-          {siteContent.contactEmail && (
+          {safeContactEmail && (
             <a
-              href={`mailto:${siteContent.contactEmail}`}
+              href={`mailto:${safeContactEmail}`}
               className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-800 text-xs font-semibold text-[#7A1424] dark:text-[#F8951E] inline-flex items-center gap-2 hover:border-[#7A1424]/40 transition-colors"
             >
               <Mail className="w-3.5 h-3.5" />
-              <span>{siteContent.contactEmail}</span>
+              <span>{safeContactEmail}</span>
             </a>
           )}
           {telHref && (

@@ -83,6 +83,7 @@ import {
   getListingKindShortLabel,
   POPULAR_RANK_OPTIONS,
 } from '../utils/marketplace';
+import { validateStrongPassword } from '../utils/security';
 
 type AdminTab = AdminDashboardTabId;
 type PostsSubTab = 'marketplace' | 'comments';
@@ -174,6 +175,9 @@ function PayoutStatusLabel({ status }: { status: PayoutStatus }) {
 function AdminSignInScreen() {
   const {
     adminSignIn,
+    adminMfaChallenge,
+    verifyAdminMfa,
+    cancelAdminMfa,
     sendPasswordReset,
     passwordRecoveryMode,
     completePasswordRecovery,
@@ -186,8 +190,9 @@ function AdminSignInScreen() {
     supabaseConfigError,
   } = useMarketplace();
 
-  const [email, setEmail] = useState(adminSettings.email || PRIMARY_ADMIN_EMAIL);
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [mfaCode, setMfaCode] = useState('');
   const [newRecoveryPassword, setNewRecoveryPassword] = useState('');
   const [confirmRecoveryPassword, setConfirmRecoveryPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -223,12 +228,27 @@ function AdminSignInScreen() {
     }
   };
 
+  const handleVerifyMfa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setSubmitting(true);
+    try {
+      const res = await verifyAdminMfa(mfaCode);
+      if (!res.valid && res.error) {
+        setError(res.error);
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleCompleteRecovery = async (e: React.FormEvent) => {
     e.preventDefault();
     clearAuthCallbackError();
     setError('');
-    if (newRecoveryPassword.length < 6) {
-      setError('New password must be at least 6 characters.');
+    const strength = validateStrongPassword(newRecoveryPassword);
+    if (!strength.valid) {
+      setError(strength.error || 'Use a stronger password.');
       return;
     }
     if (newRecoveryPassword !== confirmRecoveryPassword) {
@@ -315,7 +335,7 @@ function AdminSignInScreen() {
                   type="password"
                   value={newRecoveryPassword}
                   onChange={(e) => setNewRecoveryPassword(e.target.value)}
-                  placeholder="At least 6 characters"
+                  placeholder="At least 8 characters (letters + numbers)"
                   className="w-full h-11 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E]"
                 />
               </div>
@@ -352,6 +372,56 @@ function AdminSignInScreen() {
                 <span>{submitting ? 'Saving Password...' : 'Save New Admin Password'}</span>
               </button>
             </form>
+          ) : adminMfaChallenge ? (
+            <form onSubmit={handleVerifyMfa} className="space-y-4">
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300">
+                Two-factor verification required for <span className="font-mono font-semibold">{adminMfaChallenge.email}</span>. Enter the 6-digit code from your authenticator app.
+              </div>
+              <div>
+                <label
+                  htmlFor="admin-mfa-code"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  Authenticator 6-Digit Code
+                </label>
+                <input
+                  id="admin-mfa-code"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={8}
+                  value={mfaCode}
+                  onChange={(e) => setMfaCode(e.target.value)}
+                  placeholder="123456"
+                  className="w-full h-11 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm font-mono tracking-widest text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E]"
+                />
+              </div>
+
+              {error && (
+                <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+                  {error}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={submitting || mfaCode.trim().length < 6}
+                className="w-full h-11 rounded-[10px] bg-[#7A1424] hover:bg-[#5E0E1B] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                <span>{submitting ? 'Verifying 2FA Code...' : 'Verify & Open Admin Portal'}</span>
+              </button>
+
+              <div className="text-center">
+                <button
+                  type="button"
+                  onClick={() => void cancelAdminMfa()}
+                  className="text-xs text-slate-500 dark:text-slate-400 hover:text-[#7A1424] dark:hover:text-[#F8951E] cursor-pointer"
+                >
+                  Cancel &amp; switch account
+                </button>
+              </div>
+            </form>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
@@ -366,7 +436,7 @@ function AdminSignInScreen() {
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder={PRIMARY_ADMIN_EMAIL}
+                  placeholder="admin@yourdomain.com"
                   className="w-full h-11 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E]"
                 />
               </div>

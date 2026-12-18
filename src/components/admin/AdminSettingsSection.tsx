@@ -25,7 +25,14 @@ import {
   type LegacyMigrationResult,
 } from '../../services/legacyMigration';
 import type { AdminDashboardTabId } from '../../types/marketplace';
+import {
+  enrollAdminTotpFactor,
+  getAdminMfaStatus,
+  unenrollAdminTotpFactor,
+  verifyAdminTotpCode,
+} from '../../services/supabaseData';
 import { calculatePlatformFee, validateAdminProfileSettings } from '../../utils/admin';
+import { validateJsonBackupFile } from '../../utils/security';
 
 interface AdminSettingsSectionProps {
   onOpenContactSettings?: () => void;
@@ -98,6 +105,27 @@ export function AdminSettingsSection({ onOpenContactSettings }: AdminSettingsSec
   const [migrationJson, setMigrationJson] = useState('');
   const [migrating, setMigrating] = useState(false);
   const [migrationResult, setMigrationResult] = useState<LegacyMigrationResult | null>(null);
+
+  // Two-Factor Authentication (TOTP) state
+  const [mfaEnabled, setMfaEnabled] = useState(false);
+  const [mfaFactorId, setMfaFactorId] = useState<string | undefined>(undefined);
+  const [mfaEnrollDraft, setMfaEnrollDraft] = useState<{
+    factorId: string;
+    qrCodeSvg: string;
+    secret: string;
+  } | null>(null);
+  const [mfaVerifyCode, setMfaVerifyCode] = useState('');
+  const [mfaBusy, setMfaBusy] = useState(false);
+  const [mfaError, setMfaError] = useState('');
+
+  useEffect(() => {
+    void getAdminMfaStatus()
+      .then((res) => {
+        setMfaEnabled(res.enabled);
+        setMfaFactorId(res.factorId);
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     setDisplayName(adminSettings.displayName);
@@ -217,6 +245,55 @@ export function AdminSettingsSection({ onOpenContactSettings }: AdminSettingsSec
     }
   };
 
+  const handleStartMfaEnrollment = async () => {
+    setMfaError('');
+    setMfaBusy(true);
+    try {
+      const enrolled = await enrollAdminTotpFactor(`Ibnstore Admin (${email})`);
+      setMfaEnrollDraft(enrolled);
+      setMfaVerifyCode('');
+    } catch (err) {
+      setMfaError(err instanceof Error ? err.message : 'Unable to start 2FA setup.');
+    } finally {
+      setMfaBusy(false);
+    }
+  };
+
+  const handleConfirmMfaEnrollment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mfaEnrollDraft) return;
+    setMfaError('');
+    setMfaBusy(true);
+    try {
+      await verifyAdminTotpCode(mfaEnrollDraft.factorId, mfaVerifyCode);
+      setMfaEnabled(true);
+      setMfaFactorId(mfaEnrollDraft.factorId);
+      setMfaEnrollDraft(null);
+      setMfaVerifyCode('');
+      notify('Authenticator 2FA enabled for Admin login.', 'success');
+    } catch (err) {
+      setMfaError(err instanceof Error ? err.message : 'Verification code invalid.');
+    } finally {
+      setMfaBusy(false);
+    }
+  };
+
+  const handleDisableMfa = async () => {
+    if (!mfaFactorId) return;
+    setMfaError('');
+    setMfaBusy(true);
+    try {
+      await unenrollAdminTotpFactor(mfaFactorId);
+      setMfaEnabled(false);
+      setMfaFactorId(undefined);
+      notify('Two-factor authentication disabled.', 'info');
+    } catch (err) {
+      setMfaError(err instanceof Error ? err.message : 'Unable to disable 2FA.');
+    } finally {
+      setMfaBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
@@ -279,7 +356,7 @@ export function AdminSettingsSection({ onOpenContactSettings }: AdminSettingsSec
                   setEmail(e.target.value);
                   setProfileSaved(false);
                 }}
-                placeholder="yuscoreaction4@gmail.com"
+                placeholder="admin@yourdomain.com"
                 className="w-full h-10 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm font-mono text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E]"
               />
               {profileErrors.email && (
@@ -451,7 +528,7 @@ export function AdminSettingsSection({ onOpenContactSettings }: AdminSettingsSec
                       setNewPasscode(e.target.value);
                       setPasswordSuccess(false);
                     }}
-                    placeholder="At least 6 characters"
+                    placeholder="At least 8 characters (letters + numbers)"
                     className="w-full h-10 pl-3.5 pr-10 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E]"
                   />
                   <button
@@ -526,6 +603,101 @@ export function AdminSettingsSection({ onOpenContactSettings }: AdminSettingsSec
               </button>
             </div>
           </form>
+
+          {/* Authenticator 2FA Panel */}
+          <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-bold text-[#21252C] dark:text-white">
+                  Two-Factor Authentication (Authenticator App)
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {mfaEnabled
+                    ? 'Active: every Admin sign-in requires a 6-digit single-use TOTP code.'
+                    : 'Protect Admin login with Google Authenticator, Authy, or 1Password.'}
+                </p>
+              </div>
+              {mfaEnabled ? (
+                <button
+                  type="button"
+                  disabled={mfaBusy}
+                  onClick={() => void handleDisableMfa()}
+                  className="px-3 py-1.5 rounded-lg border border-red-200 dark:border-red-900/60 text-xs font-semibold text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer disabled:opacity-60"
+                >
+                  {mfaBusy ? 'Updating...' : 'Disable 2FA'}
+                </button>
+              ) : (
+                !mfaEnrollDraft && (
+                  <button
+                    type="button"
+                    disabled={mfaBusy}
+                    onClick={() => void handleStartMfaEnrollment()}
+                    className="px-3 py-1.5 rounded-lg bg-[#7A1424]/10 dark:bg-[#F8951E]/15 text-[#7A1424] dark:text-[#F8951E] text-xs font-semibold hover:opacity-90 cursor-pointer disabled:opacity-60"
+                  >
+                    {mfaBusy ? 'Loading...' : 'Enable 2FA'}
+                  </button>
+                )
+              )}
+            </div>
+
+            {mfaEnrollDraft && (
+              <form
+                onSubmit={handleConfirmMfaEnrollment}
+                className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 space-y-3"
+              >
+                <div className="flex flex-col sm:flex-row items-center gap-3">
+                  <img
+                    src={mfaEnrollDraft.qrCodeSvg}
+                    alt="Scan QR code with your authenticator app"
+                    className="w-28 h-28 rounded-lg bg-white p-1.5 border border-slate-200 shrink-0"
+                  />
+                  <div className="min-w-0 space-y-1 text-xs">
+                    <p className="font-semibold text-[#21252C] dark:text-white">
+                      Scan with your authenticator app
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Or enter setup key manually:
+                    </p>
+                    <p className="font-mono text-[11px] break-all text-[#7A1424] dark:text-[#F8951E]">
+                      {mfaEnrollDraft.secret}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={8}
+                    value={mfaVerifyCode}
+                    onChange={(e) => setMfaVerifyCode(e.target.value)}
+                    placeholder="Enter 6-digit code"
+                    aria-label="Authenticator verification code"
+                    className="flex-1 min-w-[140px] h-9 px-3 rounded-lg bg-white dark:bg-[#151B26] border border-slate-200 dark:border-slate-700 text-xs font-mono tracking-widest text-[#21252C] dark:text-white"
+                  />
+                  <button
+                    type="submit"
+                    disabled={mfaBusy || mfaVerifyCode.trim().length < 6}
+                    className="h-9 px-3.5 rounded-lg bg-[#7A1424] hover:bg-[#5E0E1B] text-white text-xs font-semibold disabled:opacity-60 cursor-pointer"
+                  >
+                    Verify &amp; Activate
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMfaEnrollDraft(null)}
+                    className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {mfaError && (
+              <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+                {mfaError}
+              </p>
+            )}
+          </div>
         </section>
       </div>
 
@@ -786,16 +958,16 @@ export function AdminSettingsSection({ onOpenContactSettings }: AdminSettingsSec
               <input
                 type="file"
                 accept="application/json,.json"
-                onChange={(e) => {
+                onChange={async (e) => {
                   const file = e.target.files?.[0];
+                  e.target.value = '';
                   if (!file) return;
-                  const reader = new FileReader();
-                  reader.onload = () => {
-                    if (typeof reader.result === 'string') {
-                      setMigrationJson(reader.result);
-                    }
-                  };
-                  reader.readAsText(file);
+                  const checked = await validateJsonBackupFile(file);
+                  if (!checked.valid || checked.data === undefined) {
+                    notify(checked.error || 'Invalid JSON backup file.', 'error');
+                    return;
+                  }
+                  setMigrationJson(JSON.stringify(checked.data, null, 2));
                 }}
                 className="sr-only"
               />

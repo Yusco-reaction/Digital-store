@@ -85,6 +85,7 @@ export default defineConfig(({mode}) => {
     build: {
       outDir: outDirName,
       emptyOutDir: true,
+      sourcemap: false,
       rolldownOptions: {
         input: entryHtml,
         output: {
@@ -92,7 +93,6 @@ export default defineConfig(({mode}) => {
             groups: [
               {name: 'vendor-react', test: /node_modules[\\/](react|react-dom|scheduler)/},
               {name: 'vendor-supabase', test: /node_modules[\\/]@supabase/},
-              {name: 'vendor-motion', test: /node_modules[\\/](motion|framer-motion)/},
               {name: 'vendor-icons', test: /node_modules[\\/]lucide-react/},
             ],
           },

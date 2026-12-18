@@ -2,6 +2,7 @@ import { Bookmark, Download, ExternalLink, LockOpen, Users } from 'lucide-react'
 import { useState } from 'react';
 import { ProductCard } from '../components/ProductCard';
 import { useMarketplace } from '../context/MarketplaceContext';
+import { isValidExternalUrl } from '../utils/admin';
 
 export function LibraryPage() {
   const {
@@ -114,13 +115,19 @@ export function LibraryPage() {
                         {item.deliveredContent.files.length === 1 ? 'file' : 'files'}
                       </>
                     )}
-                    {item.deliveredContent.files.length > 0 && item.deliveredContent.externalUrl && ' · '}
-                    {item.deliveredContent.externalUrl && 'Access link ready'}
+                    {item.deliveredContent.files.length > 0 &&
+                      item.deliveredContent.externalUrl &&
+                      isValidExternalUrl(item.deliveredContent.externalUrl) &&
+                      ' · '}
+                    {item.deliveredContent.externalUrl &&
+                      isValidExternalUrl(item.deliveredContent.externalUrl) &&
+                      'Access link ready'}
                   </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2.5">
-                  {item.deliveredContent.externalUrl && (
+                  {item.deliveredContent.externalUrl &&
+                    isValidExternalUrl(item.deliveredContent.externalUrl) && (
                     <a
                       href={item.deliveredContent.externalUrl}
                       target="_blank"
@@ -141,7 +148,8 @@ export function LibraryPage() {
                         }
                       }}
                       className={`px-4 py-2 rounded-[10px] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
-                        item.deliveredContent.externalUrl
+                        item.deliveredContent.externalUrl &&
+                        isValidExternalUrl(item.deliveredContent.externalUrl)
                           ? 'border border-slate-200 dark:border-slate-700 text-[#21252C] dark:text-white hover:bg-slate-50 dark:hover:bg-slate-800'
                           : 'bg-[#7A1424] hover:bg-[#5E0E1B] text-white'
                       }`}

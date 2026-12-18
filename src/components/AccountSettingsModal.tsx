@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { useMarketplace } from '../context/MarketplaceContext';
 import type { MobileMoneyProvider } from '../types/marketplace';
 import { validateAccountSettings } from '../utils/account';
+import { validateStrongPassword } from '../utils/security';
 
 export function AccountSettingsModal() {
   const {
@@ -49,10 +50,11 @@ export function AccountSettingsModal() {
   if (!accountModalOpen || !user) return null;
 
   const handleSavePassword = async () => {
-    if (newPassword.trim().length < 6) {
+    const strength = validateStrongPassword(newPassword.trim());
+    if (!strength.valid) {
       setErrors((prev) => ({
         ...prev,
-        newPassword: 'Password must be at least 6 characters.',
+        newPassword: strength.error || 'Use a stronger password.',
       }));
       return;
     }
@@ -93,6 +95,13 @@ export function AccountSettingsModal() {
       setErrors(check.errors);
       return;
     }
+    if (newPassword.trim().length > 0) {
+      const strength = validateStrongPassword(newPassword.trim());
+      if (!strength.valid) {
+        setErrors({ newPassword: strength.error });
+        return;
+      }
+    }
     setErrors({});
     const res = await updateUserAccount({
       name: displayName,
@@ -101,7 +110,7 @@ export function AccountSettingsModal() {
       preferredNetwork,
       notifyOrders,
       notifyAdminReplies,
-      newPassword: newPassword.trim().length >= 6 ? newPassword.trim() : undefined,
+      newPassword: newPassword.trim().length > 0 ? newPassword.trim() : undefined,
     });
     if (!res.valid) {
       setErrors({ newPassword: res.error });
@@ -172,7 +181,7 @@ export function AccountSettingsModal() {
                   setNewPassword(e.target.value);
                   setPasswordSaved(false);
                 }}
-                placeholder="New password"
+                placeholder="At least 8 chars (letters + numbers)"
                 className="flex-1 h-11 px-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E]"
               />
               <button

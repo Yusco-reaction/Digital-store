@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useMarketplace } from '../context/MarketplaceContext';
 import type { MobileMoneyProvider, Product } from '../types/marketplace';
 import { formatPriceTzs, validateMobileMoneyPhone } from '../utils/marketplace';
+import { generateReceiptCode } from '../utils/security';
 
 interface MobileMoneyModalProps {
   product: Product;
@@ -25,7 +26,7 @@ export function MobileMoneyModal({ product, onClose, onSuccess }: MobileMoneyMod
   const [phone, setPhone] = useState(user?.phone ?? '');
   const [error, setError] = useState('');
   const [step, setStep] = useState<'form' | 'confirmed'>('form');
-  const [orderRef] = useState(() => `IB-${Math.floor(100000 + Math.random() * 900000)}`);
+  const [orderRef] = useState(() => generateReceiptCode());
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();

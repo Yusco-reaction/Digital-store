@@ -7,6 +7,7 @@ import type {
   UserSession,
 } from '../types/marketplace';
 import { validateMobileMoneyPhone } from './marketplace';
+import { validateStrongPassword } from './security';
 
 export function deriveUserHandle(email: string): string {
   return email.split('@')[0].toLowerCase().replace(/[^a-z0-9]/g, '') || 'creator';
@@ -75,8 +76,11 @@ export function validateAccountSettings(input: {
   }
 
   const trimmedPassword = (input.newPassword ?? '').trim();
-  if (trimmedPassword.length > 0 && trimmedPassword.length < 6) {
-    errors.newPassword = 'New password must be at least 6 characters.';
+  if (trimmedPassword.length > 0) {
+    const pwCheck = validateStrongPassword(trimmedPassword);
+    if (!pwCheck.valid) {
+      errors.newPassword = pwCheck.error;
+    }
   }
 
   return {

@@ -2,6 +2,7 @@ import { Eye, EyeOff, Lock, Mail, User } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { BrandLogo } from '../components/BrandLogo';
 import { useMarketplace } from '../context/MarketplaceContext';
+import { sanitizeInternalRedirectPath, validateStrongPassword } from '../utils/security';
 
 export function AuthPage() {
   const {
@@ -26,7 +27,7 @@ export function AuthPage() {
   }, [currentPath]);
 
   const initialMode = params.get('mode') === 'signup' ? 'signup' : 'signin';
-  const nextPath = params.get('next') || '/profile';
+  const nextPath = sanitizeInternalRedirectPath(params.get('next'), '/profile');
 
   const [mode, setMode] = useState<'signin' | 'signup'>(initialMode);
   const [name, setName] = useState('');
@@ -58,12 +59,18 @@ export function AuthPage() {
       setError('Please enter a valid email address.');
       return;
     }
-    if (password.length < 6) {
+    if (mode === 'signup') {
+      const strength = validateStrongPassword(password);
+      if (!strength.valid) {
+        setError(strength.error || 'Use a stronger password.');
+        return;
+      }
+      if (name.trim().length < 2) {
+        setError('Please enter your full name.');
+        return;
+      }
+    } else if (password.length < 6) {
       setError('Password must be at least 6 characters.');
-      return;
-    }
-    if (mode === 'signup' && name.trim().length < 2) {
-      setError('Please enter your full name.');
       return;
     }
     setError('');
@@ -154,8 +161,9 @@ export function AuthPage() {
     e.preventDefault();
     setError('');
     setInfoMessage('');
-    if (newRecoveryPassword.length < 6) {
-      setError('New password must be at least 6 characters.');
+    const strength = validateStrongPassword(newRecoveryPassword);
+    if (!strength.valid) {
+      setError(strength.error || 'Use a stronger password.');
       return;
     }
     if (newRecoveryPassword !== confirmRecoveryPassword) {
@@ -203,7 +211,7 @@ export function AuthPage() {
                 type="password"
                 value={newRecoveryPassword}
                 onChange={(e) => setNewRecoveryPassword(e.target.value)}
-                placeholder="At least 6 characters"
+                placeholder="At least 8 characters (letters + numbers)"
                 className="w-full h-11 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E]"
               />
             </div>

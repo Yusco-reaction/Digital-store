@@ -25,6 +25,7 @@ import { BrandLogo } from '../components/BrandLogo';
 import { useMarketplace } from '../context/MarketplaceContext';
 import type { SocialPlatform } from '../types/marketplace';
 import { countUnreadAdminRepliesForUser } from '../utils/account';
+import { isSafeHttpUrl, isSafeNavigationPath, sanitizeMailtoEmail } from '../utils/security';
 import {
   buildTelHref,
   buildWhatsAppHref,
@@ -107,21 +108,30 @@ export function MorePage() {
   const marketplaceExtraLinks = getVisibleFooterLinksBySection(
     siteContent.footerLinks,
     'marketplace'
+  ).filter((link) => isSafeNavigationPath(link.path));
+  const supportLinks = getVisibleFooterLinksBySection(siteContent.footerLinks, 'support').filter(
+    (link) => isSafeNavigationPath(link.path)
   );
-  const supportLinks = getVisibleFooterLinksBySection(siteContent.footerLinks, 'support');
-  const legalLinks = getVisibleFooterLinksBySection(siteContent.footerLinks, 'legal');
-  const visibleSocialLinks = getVisibleSocialLinks(siteContent.socialLinks);
+  const legalLinks = getVisibleFooterLinksBySection(siteContent.footerLinks, 'legal').filter(
+    (link) => isSafeNavigationPath(link.path)
+  );
+  const visibleSocialLinks = getVisibleSocialLinks(siteContent.socialLinks).filter((social) =>
+    isSafeHttpUrl(social.url)
+  );
 
   const telHref = buildTelHref(siteContent.supportPhone);
   const whatsappHref = buildWhatsAppHref(siteContent.whatsappNumber);
+  const safeContactEmail = sanitizeMailtoEmail(siteContent.contactEmail);
 
   const handleRouteNav = (e: React.MouseEvent, path: string) => {
     e.preventDefault();
-    if (path.startsWith('http://') || path.startsWith('https://')) {
-      window.location.href = path;
+    if (isSafeHttpUrl(path)) {
+      window.location.assign(path);
       return;
     }
-    navigate(path);
+    if (isSafeNavigationPath(path) && path.startsWith('/')) {
+      navigate(path);
+    }
   };
 
   const handleOpenAdminChat = () => {
@@ -292,9 +302,9 @@ export function MorePage() {
             </a>
           )}
 
-          {siteContent.contactEmail && (
+          {safeContactEmail && (
             <a
-              href={`mailto:${siteContent.contactEmail}`}
+              href={`mailto:${safeContactEmail}`}
               className="group min-h-[76px] p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 hover:border-[#7A1424]/50 dark:hover:border-[#F8951E]/50 transition-colors flex items-center justify-between gap-2.5"
             >
               <div className="flex items-center gap-2.5 min-w-0">
@@ -306,7 +316,7 @@ export function MorePage() {
                     Support Email
                   </p>
                   <p className="text-[13px] font-bold text-[#21252C] dark:text-white truncate">
-                    {siteContent.contactEmail}
+                    {safeContactEmail}
                   </p>
                 </div>
               </div>

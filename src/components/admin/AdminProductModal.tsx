@@ -24,6 +24,11 @@ import {
   normalizeCategoryName,
   POPULAR_RANK_OPTIONS,
 } from '../../utils/marketplace';
+import {
+  generateSecureId,
+  validateImageUploadFile,
+  validateProductUploadFile,
+} from '../../utils/security';
 
 interface AdminProductModalProps {
   mode: 'create' | 'edit';
@@ -135,13 +140,21 @@ export function AdminProductModal({
   const [uploadingCover, setUploadingCover] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
-  const targetListingId = initialProduct?.id ?? `draft-${Date.now().toString(36)}`;
+  const targetListingId = initialProduct?.id ?? generateSecureId('draft');
 
   const handleProductFileUpload = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
     setUploadingFiles(true);
     try {
       for (const file of Array.from(fileList)) {
+        const fileCheck = await validateProductUploadFile(file);
+        if (!fileCheck.valid) {
+          setErrors((prev) => ({
+            ...prev,
+            files: fileCheck.error || 'Selected product file is blocked.',
+          }));
+          continue;
+        }
         const size = formatFileSize(file.size);
         const format = extractFileFormat(file.name);
         if (isSupabaseConfigured) {
@@ -231,7 +244,7 @@ export function AdminProductModal({
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '')
       .slice(0, 48);
-    const id = initialProduct?.id ?? `${slugBase || 'listing'}-${Date.now().toString(36)}`;
+    const id = initialProduct?.id ?? `${slugBase || 'listing'}-${generateSecureId('p').slice(2, 10)}`;
 
     const includeLink = deliveryType === 'link' || deliveryType === 'both';
     const includeFiles = deliveryType === 'file' || deliveryType === 'both';
@@ -700,11 +713,25 @@ export function AdminProductModal({
                   <span>{uploadingCover ? 'Uploading Cover...' : 'Upload Cover'}</span>
                   <input
                     type="file"
-                    accept="image/*"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
                     disabled={uploadingCover}
                     onChange={async (e) => {
                       const file = e.target.files?.[0];
+                      e.target.value = '';
                       if (!file) return;
+                      const check = await validateImageUploadFile(file);
+                      if (!check.valid) {
+                        setErrors((prev) => ({
+                          ...prev,
+                          coverImage: check.error || 'Unsupported cover image file.',
+                        }));
+                        return;
+                      }
+                      setErrors((prev) => {
+                        const next = { ...prev };
+                        delete next.coverImage;
+                        return next;
+                      });
                       if (isSupabaseConfigured) {
                         setUploadingCover(true);
                         try {
@@ -744,6 +771,11 @@ export function AdminProductModal({
                 placeholder="/assets/images/... or https://..."
                 className="w-full h-10 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-[#21252C] dark:text-white focus:outline-none focus:border-[#7A1424] dark:focus:border-[#F8951E]"
               />
+              {errors.coverImage && (
+                <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+                  {errors.coverImage}
+                </p>
+              )}
             </div>
           </div>
 
@@ -862,7 +894,7 @@ export function AdminProductModal({
                       type="file"
                       multiple
                       disabled={uploadingFiles}
-                      accept="*/*"
+                      accept=".pdf,.zip,.rar,.7z,.png,.jpg,.jpeg,.webp,.gif,.mp4,.mp3,.wav,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.apk,.txt,.csv,.epub"
                       onChange={(e) => void handleProductFileUpload(e.target.files)}
                       className="sr-only"
                     />

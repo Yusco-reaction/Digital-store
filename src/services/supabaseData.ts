@@ -16,6 +16,8 @@ import type {
   SiteContentConfig,
   UserSession,
 } from '../types/marketplace';
+import { formatSupabaseErrorMessage } from '../utils/supabaseEnv';
+import { escapeLikePattern, generateSecureId } from '../utils/security';
 import {
   buildNestedCommentsByProduct,
   mapCarouselSlideToDbRow,
@@ -150,7 +152,7 @@ export async function fetchMarketplacePublicSnapshot(): Promise<MarketplacePubli
       .order('pinned', { ascending: false })
       .order('published_at', { ascending: false }),
     supabase.from('carousel_slides').select('*').order('sort_order', { ascending: true }),
-    supabase.from('site_settings').select('*').eq('id', 'default').maybeSingle(),
+    supabase.rpc('get_public_site_settings'),
     supabase
       .from('categories')
       .select('name, sort_order')
@@ -158,13 +160,30 @@ export async function fetchMarketplacePublicSnapshot(): Promise<MarketplacePubli
       .order('name', { ascending: true }),
   ]);
 
+  let resolvedSettingsRow: DbSiteSettingsRow | null = null;
+  let resolvedSettingsError = settingsRes.error;
+  if (settingsRes.error && isSchemaNotReadyError(settingsRes.error)) {
+    const fallbackSettings = await supabase
+      .from('site_settings')
+      .select('*')
+      .eq('id', 'default')
+      .maybeSingle();
+    resolvedSettingsRow = (fallbackSettings.data as DbSiteSettingsRow | null) ?? null;
+    resolvedSettingsError = fallbackSettings.error;
+  } else if (settingsRes.data && typeof settingsRes.data === 'object') {
+    const payload = settingsRes.data as Record<string, unknown>;
+    if (payload.id) {
+      resolvedSettingsRow = payload as unknown as DbSiteSettingsRow;
+    }
+  }
+
   const firstError =
     creatorsRes.error ||
     productsRes.error ||
     commentsRes.error ||
     postsRes.error ||
     slidesRes.error ||
-    settingsRes.error;
+    resolvedSettingsError;
 
   if (firstError) {
     const { siteContent, adminSettings } = mapDbSiteSettings(null);
@@ -177,7 +196,7 @@ export async function fetchMarketplacePublicSnapshot(): Promise<MarketplacePubli
       siteContent,
       adminSettings,
       schemaMissing: isSchemaNotReadyError(firstError),
-      syncError: firstError.message,
+      syncError: formatSupabaseErrorMessage(firstError),
     };
   }
 
@@ -193,9 +212,7 @@ export async function fetchMarketplacePublicSnapshot(): Promise<MarketplacePubli
     .map((row) => (typeof row.name === 'string' ? row.name.trim() : ''))
     .filter((name) => name.length > 0);
   const carouselSlides = ((slidesRes.data ?? []) as DbCarouselSlideRow[]).map(mapDbCarouselSlide);
-  const { siteContent, adminSettings } = mapDbSiteSettings(
-    (settingsRes.data as DbSiteSettingsRow | null) ?? null
-  );
+  const { siteContent, adminSettings } = mapDbSiteSettings(resolvedSettingsRow);
 
   return {
     creators,
@@ -555,11 +572,19 @@ export async function insertDirectMessageRow(msg: DirectMessage & { userId?: str
 
 export async function markThreadReadRows(userEmail: string, reader: 'user' | 'admin') {
   if (!supabase) return;
+  const { error: rpcError } = await supabase.rpc('mark_direct_message_thread_read', {
+    p_user_email: userEmail,
+    p_reader: reader,
+  });
+  if (!rpcError) return;
+  if (!isSchemaNotReadyError(rpcError)) {
+    throw rpcError;
+  }
   const column = reader === 'admin' ? 'read_by_admin' : 'read_by_user';
   const { error } = await supabase
     .from('direct_messages')
     .update({ [column]: true })
-    .ilike('user_email', userEmail);
+    .ilike('user_email', escapeLikePattern(userEmail));
   if (error) throw error;
 }
 
@@ -594,7 +619,7 @@ export async function saveSiteSettingsRow(params: {
 
 export async function uploadCoverImage(file: File, prefix = 'covers'): Promise<string | null> {
   if (!supabase) return null;
-  const path = `${prefix}/${Date.now()}-${sanitizeFilename(file.name)}`;
+  const path = `${sanitizeFilename(prefix)}/${generateSecureId('cov')}-${sanitizeFilename(file.name)}`;
   const { error } = await supabase.storage
     .from('product-covers')
     .upload(path, file, { upsert: true, contentType: file.type || undefined });
@@ -605,7 +630,7 @@ export async function uploadCoverImage(file: File, prefix = 'covers'): Promise<s
 
 export async function uploadUserAvatar(file: File, userId: string): Promise<string | null> {
   if (!supabase) return null;
-  const path = `${userId}/${Date.now()}-${sanitizeFilename(file.name)}`;
+  const path = `${userId}/${generateSecureId('av')}-${sanitizeFilename(file.name)}`;
   const { error } = await supabase.storage
     .from('user-avatars')
     .upload(path, file, { upsert: true, contentType: file.type || undefined });
@@ -622,7 +647,7 @@ export async function uploadProductFile(
   if (!supabase) return null;
   const safeHandle = sanitizeFilename(creatorHandle || 'admin');
   const safeProd = sanitizeFilename(productId || 'listing');
-  const storagePath = `${safeHandle}/${safeProd}/${Date.now()}-${sanitizeFilename(file.name)}`;
+  const storagePath = `${safeHandle}/${safeProd}/${generateSecureId('file')}-${sanitizeFilename(file.name)}`;
   const { error } = await supabase.storage
     .from('product-files')
     .upload(storagePath, file, { upsert: true, contentType: file.type || undefined });
@@ -631,6 +656,77 @@ export async function uploadProductFile(
     storageBucket: 'product-files',
     storagePath,
   };
+}
+
+export interface AdminMfaStatus {
+  enabled: boolean;
+  requiresVerification: boolean;
+  factorId?: string;
+  currentLevel?: string;
+  nextLevel?: string;
+}
+
+export async function getAdminMfaStatus(): Promise<AdminMfaStatus> {
+  if (!supabase) {
+    return { enabled: false, requiresVerification: false };
+  }
+  const [{ data: factorsData }, { data: aalData }] = await Promise.all([
+    supabase.auth.mfa.listFactors(),
+    supabase.auth.mfa.getAuthenticatorAssuranceLevel(),
+  ]);
+  const verifiedTotp = (factorsData?.totp ?? []).find((f) => f.status === 'verified');
+  const currentLevel = aalData?.currentLevel ?? undefined;
+  const nextLevel = aalData?.nextLevel ?? undefined;
+  const requiresVerification = Boolean(
+    verifiedTotp && nextLevel === 'aal2' && currentLevel !== 'aal2'
+  );
+  return {
+    enabled: Boolean(verifiedTotp),
+    requiresVerification,
+    factorId: verifiedTotp?.id,
+    currentLevel,
+    nextLevel,
+  };
+}
+
+export async function enrollAdminTotpFactor(friendlyName = 'Ibnstore Admin Authenticator'): Promise<{
+  factorId: string;
+  qrCodeSvg: string;
+  secret: string;
+}> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const { data: existing } = await supabase.auth.mfa.listFactors();
+  for (const stale of existing?.totp ?? []) {
+    if (stale.status !== 'verified') {
+      await supabase.auth.mfa.unenroll({ factorId: stale.id });
+    }
+  }
+  const { data, error } = await supabase.auth.mfa.enroll({
+    factorType: 'totp',
+    friendlyName,
+  });
+  if (error || !data) throw error ?? new Error('Unable to start authenticator enrollment.');
+  return {
+    factorId: data.id,
+    qrCodeSvg: data.totp.qr_code,
+    secret: data.totp.secret,
+  };
+}
+
+export async function verifyAdminTotpCode(factorId: string, code: string): Promise<void> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const cleanCode = code.replace(/\s+/g, '').trim();
+  const { error } = await supabase.auth.mfa.challengeAndVerify({
+    factorId,
+    code: cleanCode,
+  });
+  if (error) throw error;
+}
+
+export async function unenrollAdminTotpFactor(factorId: string): Promise<void> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const { error } = await supabase.auth.mfa.unenroll({ factorId });
+  if (error) throw error;
 }
 
 export async function createSignedProductFileUrl(
